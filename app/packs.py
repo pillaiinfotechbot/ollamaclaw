@@ -38,7 +38,7 @@ def fetch_registry(timeout: int = 15) -> dict:
         r = httpx.get(REGISTRY_URL, timeout=timeout, follow_redirects=True)
         r.raise_for_status()
         return r.json()
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, ValueError) as e:
         console.print(f"[yellow]Warning: Could not fetch pack registry: {e}[/yellow]")
         return {"packs": {}, "version": "unknown"}
 
@@ -109,7 +109,7 @@ def install_pack(pack_id: str, registry: Optional[dict] = None, force: bool = Fa
         r = httpx.get(pack_url, timeout=30, follow_redirects=True)
         r.raise_for_status()
         zip_bytes = r.content
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, ValueError) as e:
         console.print(f"[red]  ✗ Download failed: {e}[/red]")
         return False
 
