@@ -76,6 +76,7 @@ async def execute_workflow(run_id: str, workflow_id: str) -> None:
                 r2.status = "cancelled"
                 r2.completed_at = datetime.now(timezone.utc)
                 await s2.commit()
+        raise  # propagate cancellation to asyncio task machinery
 
     except Exception as e:
         log.exception("Workflow run %s failed: %s", run_id, e)
