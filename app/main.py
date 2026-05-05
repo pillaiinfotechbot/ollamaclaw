@@ -139,7 +139,7 @@ except ImportError:
 
 try:
     from app.routes.tools import router as tools_router
-    app.include_router(tools_router, prefix="/tools", tags=["Tools"])
+    app.include_router(tools_router)
 except ImportError:
     pass
 

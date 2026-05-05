@@ -286,6 +286,50 @@ class AgentNode(BaseNode):
         return output
 
 
+# --- tool node ----------------------------------------------------------------
+
+class ToolNode(BaseNode):
+    """
+    Tool execution node — searches registry then executes matching tool.
+    config:
+      tool_name: str — optional, force a specific tool by name
+      task_description: str — used for semantic search if tool_name not set
+      input_mapping: dict — maps input_data keys to tool kwargs (optional)
+    output: {"result": Any, "tool_used": str}
+    """
+    node_type = "tool"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+
+        tool_name = self.config.get("tool_name")
+        task_description = self.config.get("task_description", "")
+        input_mapping = self.config.get("input_mapping", {})
+
+        # Map input_data to tool kwargs
+        kwargs = {k: input_data.get(v, v) for k, v in input_mapping.items()} if input_mapping else input_data
+
+        try:
+            from app.tools import execute_tool, find_matching_tool
+
+            if tool_name:
+                result = await execute_tool(tool_name, kwargs)
+                output = {"result": result, "tool_used": tool_name}
+            else:
+                entry = find_matching_tool(task_description)
+                if entry:
+                    result = await execute_tool(entry["name"], kwargs)
+                    output = {"result": result, "tool_used": entry["name"]}
+                else:
+                    output = {"result": None, "tool_used": None, "message": "No matching tool found"}
+        except Exception as e:
+            await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
+            raise
+
+        await self._emit("NodeCompleted", {"output": {"tool_used": output.get("tool_used")}})
+        return output
+
+
 # --- Node registry ------------------------------------------------------------
 
 NODE_REGISTRY: dict[str, type[BaseNode]] = {
@@ -295,6 +339,7 @@ NODE_REGISTRY: dict[str, type[BaseNode]] = {
     "transform": TransformNode,
     "output": OutputNode,
     "agent": AgentNode,
+    "tool": ToolNode,
 }
 
 
