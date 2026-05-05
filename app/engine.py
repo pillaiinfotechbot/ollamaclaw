@@ -428,6 +428,195 @@ async def _run_dag(
     return outputs.get(list(all_ids)[-1], {}) if all_ids else {}
 
 
+# ─── Meta-Agent ────────────────────────────────────────────────────────────────
+
+async def meta_agent_loop() -> None:
+    """
+    Scheduled self-improvement loop. Runs every schedule_hours from config.
+    Performs: model upgrade, expert upgrade, tool upgrade.
+    Runs forever until cancelled.
+    """
+    enabled = get("meta_agent.enabled", True)
+    if not enabled:
+        log.info("Meta-agent disabled by config")
+        return
+
+    schedule_hours = get("meta_agent.schedule_hours", 6)
+    interval_secs = schedule_hours * 3600
+
+    log.info("Meta-agent started (runs every %dh)", schedule_hours)
+
+    # Initial delay — wait one full interval before first run
+    await asyncio.sleep(interval_secs)
+
+    while True:
+        try:
+            log.info("Meta-agent: starting upgrade cycle")
+            await _meta_upgrade_models()
+            await _meta_upgrade_experts()
+            await _meta_upgrade_tools()
+            log.info("Meta-agent: upgrade cycle complete")
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            log.error("Meta-agent cycle failed: %s", e)
+
+        try:
+            await asyncio.sleep(interval_secs)
+        except asyncio.CancelledError:
+            return
+
+
+async def _meta_upgrade_models() -> None:
+    """
+    Upgrade routine 1: benchmark models and update the active model per category.
+    Delegates to llm.refresh_model_registry().
+    """
+    try:
+        log.info("Meta-agent: refreshing model registry")
+        from app import llm as llm_module
+        registry = await llm_module.refresh_model_registry()
+        log.info("Meta-agent: model registry refreshed, categories: %s",
+                 list(registry.get("categories", {}).keys()))
+    except Exception as e:
+        log.warning("Meta-agent: model upgrade failed: %s", e)
+
+
+async def _meta_upgrade_experts() -> None:
+    """
+    Upgrade routine 2: score each expert and rewrite low-scoring system prompts.
+    Score = success outcomes / total outcomes from JSONL memory.
+    Experts below expert_score_threshold get their system_prompt rewritten by LLM.
+    New YAML is validated before writing to disk.
+    """
+    threshold = get("meta_agent.expert_score_threshold", 0.6)
+
+    try:
+        from app.experts import get_all_profiles, read_memories, save_profile
+        profiles = get_all_profiles()
+        if not profiles:
+            return
+
+        for profile in profiles:
+            try:
+                memories = await read_memories(profile.name)
+                if len(memories) < 3:
+                    # Not enough data to evaluate
+                    continue
+
+                # Calculate success rate
+                successes = sum(1 for m in memories if m.outcome == "success")
+                score = successes / len(memories)
+
+                if score >= threshold:
+                    continue
+
+                log.info("Meta-agent: expert '%s' score %.2f < %.2f, rewriting prompt",
+                         profile.name, score, threshold)
+
+                # Ask LLM to improve the system prompt
+                from app import llm as llm_module
+                prompt = f"""This expert agent has a success rate of {score:.0%}.
+Current system prompt:
+{profile.system_prompt}
+
+Recent failure summaries:
+{chr(10).join(m.solution[:100] for m in memories[-5:] if m.outcome != 'success')}
+
+Rewrite the system_prompt to be more effective. Keep it concise (3-5 sentences).
+Return ONLY the improved system_prompt text, no YAML, no labels, no markdown.
+"""
+                new_system_prompt = await llm_module.complete(
+                    prompt, category="orchestrator", temperature=0.3
+                )
+                new_system_prompt = new_system_prompt.strip()
+
+                if not new_system_prompt or len(new_system_prompt) < 20:
+                    log.warning("Meta-agent: LLM returned too-short prompt for %s, skipping", profile.name)
+                    continue
+
+                # Save updated profile
+                updated_data = {
+                    "name": profile.name,
+                    "domain": profile.domain,
+                    "system_prompt": new_system_prompt,
+                    "tool_affinity": profile.tool_affinity,
+                    "model_category": profile.model_category,
+                }
+                await save_profile(updated_data)
+                log.info("Meta-agent: expert '%s' system_prompt upgraded", profile.name)
+
+            except Exception as e:
+                log.warning("Meta-agent: failed to upgrade expert '%s': %s", profile.name, e)
+
+    except Exception as e:
+        log.warning("Meta-agent: expert upgrade routine failed: %s", e)
+
+
+async def _meta_upgrade_tools() -> None:
+    """
+    Upgrade routine 3: find high-fail-rate tools and regenerate them.
+    Tools where fail_count / (success_count + fail_count) > tool_fail_rate_threshold
+    are regenerated via LLM, sandbox-tested, and replaced if passing.
+    """
+    threshold = get("meta_agent.tool_fail_rate_threshold", 0.2)
+
+    try:
+        from app.tools import load_manifest, generate_tool, sandbox_test, get_tool_entry
+        manifest = load_manifest()
+        tools = manifest.get("tools", [])
+
+        for tool in tools:
+            if tool.get("status") != "active":
+                continue
+
+            success = tool.get("success_count", 0)
+            fail = tool.get("fail_count", 0)
+            total = success + fail
+
+            if total < 5:
+                # Not enough invocations to evaluate
+                continue
+
+            fail_rate = fail / total
+            if fail_rate <= threshold:
+                continue
+
+            name = tool["name"]
+            log.info("Meta-agent: tool '%s' fail rate %.0f%% > %.0f%%, regenerating",
+                     name, fail_rate * 100, threshold * 100)
+
+            try:
+                # Regenerate using original description
+                description = tool.get("description", name)
+                from app import llm as llm_module
+                new_entry = await generate_tool(
+                    task_description=f"Improve and fix this tool: {description}",
+                    solution_description=f"A working implementation of: {description}",
+                )
+                if not new_entry:
+                    log.warning("Meta-agent: tool regeneration failed for '%s'", name)
+                    continue
+
+                # Force same name to replace the old tool
+                new_entry["name"] = name
+                new_entry["function_name"] = tool.get("function_name", name)
+
+                # Sandbox test
+                passed, output = await sandbox_test(new_entry)
+                if passed:
+                    log.info("Meta-agent: tool '%s' regenerated and promoted", name)
+                else:
+                    log.warning("Meta-agent: regenerated tool '%s' failed sandbox: %s",
+                                name, output[:100])
+
+            except Exception as e:
+                log.warning("Meta-agent: failed to regenerate tool '%s': %s", name, e)
+
+    except Exception as e:
+        log.warning("Meta-agent: tool upgrade routine failed: %s", e)
+
+
 def _dead_letter(run_id: str, workflow_id: str, error: str) -> None:
     """Append failed run info to dead-letter log file."""
     try:

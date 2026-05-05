@@ -86,11 +86,13 @@ async def lifespan(app: FastAPI):
     # 8. Preload engine module and start background loops
     watchdog_task = None
     heartbeat_task = None
+    meta_agent_task = None
     try:
-        from app.engine import watchdog_loop, heartbeat_loop
+        from app.engine import watchdog_loop, heartbeat_loop, meta_agent_loop
         watchdog_task = asyncio.create_task(watchdog_loop(), name="watchdog")
         heartbeat_task = asyncio.create_task(heartbeat_loop(), name="heartbeat")
-        log.info("Watchdog and heartbeat loops started")
+        meta_agent_task = asyncio.create_task(meta_agent_loop(), name="meta-agent")
+        log.info("Watchdog, heartbeat, and meta-agent loops started")
     except ImportError:
         pass
 
@@ -99,7 +101,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # SHUTDOWN — cancel background tasks
-    for bg_task in (watchdog_task, heartbeat_task):
+    for bg_task in (watchdog_task, heartbeat_task, meta_agent_task):
         if bg_task is not None:
             bg_task.cancel()
             try:
