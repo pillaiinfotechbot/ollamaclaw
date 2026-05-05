@@ -83,9 +83,14 @@ async def lifespan(app: FastAPI):
     # 7. Start config hot-reload watcher
     watcher_task = asyncio.create_task(watch_config(), name="config-watcher")
 
-    # 8. Preload engine module
+    # 8. Preload engine module and start background loops
+    watchdog_task = None
+    heartbeat_task = None
     try:
-        from app import engine as _engine  # noqa: F401
+        from app.engine import watchdog_loop, heartbeat_loop
+        watchdog_task = asyncio.create_task(watchdog_loop(), name="watchdog")
+        heartbeat_task = asyncio.create_task(heartbeat_loop(), name="heartbeat")
+        log.info("Watchdog and heartbeat loops started")
     except ImportError:
         pass
 
@@ -94,6 +99,14 @@ async def lifespan(app: FastAPI):
     yield
 
     # SHUTDOWN — cancel background tasks
+    for bg_task in (watchdog_task, heartbeat_task):
+        if bg_task is not None:
+            bg_task.cancel()
+            try:
+                await bg_task
+            except asyncio.CancelledError:
+                pass
+
     watcher_task.cancel()
     try:
         await watcher_task
