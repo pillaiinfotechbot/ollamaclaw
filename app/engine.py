@@ -59,17 +59,23 @@ async def heartbeat_loop() -> None:
             async with _active_nodes_lock:
                 active_copy = dict(_active_nodes)
 
-            if active_copy and state.redis_client:
+            if active_copy:
                 ts = datetime.now(timezone.utc).isoformat()
                 for key, info in active_copy.items():
-                    try:
-                        await state.redis_client.xadd(
-                            "workers:heartbeat",
-                            {"node_key": key, "run_id": info["run_id"], "node_id": info["node_id"], "ts": ts},
-                            maxlen=500,
-                        )
-                    except Exception:
-                        pass  # Redis unavailable
+                    # Update in-memory last_heartbeat on every tick
+                    async with _active_nodes_lock:
+                        if key in _active_nodes:
+                            _active_nodes[key]["last_heartbeat"] = ts
+                    # Write to Redis if available
+                    if state.redis_client:
+                        try:
+                            await state.redis_client.xadd(
+                                "workers:heartbeat",
+                                {"node_key": key, "run_id": info["run_id"], "node_id": info["node_id"], "ts": ts},
+                                maxlen=500,
+                            )
+                        except Exception:
+                            pass  # Redis unavailable
 
         except asyncio.CancelledError:
             return
