@@ -88,6 +88,10 @@ async def complete(
     if fallback_chain:
         models_to_try.append((fallback_chain[-1], other_tier))
 
+    if not models_to_try:
+        # No models configured — use a safe default
+        models_to_try.append(("llama3.1:8b", "fallback"))
+
     timeout = get("llm.request_timeout_seconds", 60)
     max_retries = get("llm.max_retries", 3)
 
@@ -151,6 +155,10 @@ async def stream_complete(
         models_to_try.append((active, tier))
     for m in fallback_chain:
         models_to_try.append((m, tier))
+
+    if not models_to_try:
+        # No models configured — use a safe default
+        models_to_try.append(("llama3.1:8b", "fallback"))
 
     timeout = get("llm.request_timeout_seconds", 60)
 
@@ -275,7 +283,7 @@ async def refresh_model_registry() -> dict:
     Update model_registry.json with scores and re-rank active models.
     Returns updated registry dict.
     """
-    registry = _load_registry()
+    registry = await asyncio.to_thread(_load_registry)
     if not registry:
         # Build from config
         cats = get("model_categories", {})
@@ -327,5 +335,5 @@ async def refresh_model_registry() -> dict:
     registry["rankings"] = rankings
     registry["last_benchmarked"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
-    _save_registry(registry)
+    await asyncio.to_thread(_save_registry, registry)
     return registry

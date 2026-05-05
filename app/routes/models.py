@@ -1,12 +1,13 @@
 """
 Model management and system config routes.
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, ConfigDict
 from typing import Optional
 import json
 from pathlib import Path
 import os
+import asyncio
 
 from app.auth import require_auth, ApiKey
 from app import llm as llm_module
@@ -42,22 +43,14 @@ async def get_available_models(_: ApiKey = Depends(require_auth)):
     }
 
 
-@router.post("/refresh", tags=["Models"])
-async def refresh_models(_: ApiKey = Depends(require_auth)):
-    """Benchmark all configured models and update the registry. Takes 30-120 seconds."""
-    registry = await llm_module.refresh_model_registry()
-    return {
-        "status": "refreshed",
-        "last_benchmarked": registry.get("last_benchmarked"),
-        "categories": {
-            name: {
-                "active": cfg.get("active"),
-                "tier": cfg.get("tier"),
-                "top_score": (registry.get("rankings", {}).get(name, [{}])[0].get("score") if registry.get("rankings", {}).get(name) else None),
-            }
-            for name, cfg in registry.get("categories", {}).items()
-        },
-    }
+@router.post("/refresh", status_code=202, tags=["Models"])
+async def refresh_models(
+    background_tasks: BackgroundTasks,
+    _: ApiKey = Depends(require_auth)
+):
+    """Trigger model benchmarking in the background. Returns 202 immediately."""
+    background_tasks.add_task(llm_module.refresh_model_registry)
+    return {"status": "benchmarking_started", "message": "Model refresh running in background. Check GET /models for updates."}
 
 
 @router.get("/categories", tags=["Models"])
@@ -143,19 +136,20 @@ async def update_system_config(
 
     # Load config.yaml, apply patch, write back
     config_path = _find_config_path()
-    with open(config_path) as f:
-        raw = yaml.safe_load(f)
 
-    # Navigate to the parent key and set the leaf
-    keys = body.path.split(".")
-    node = raw
-    for key in keys[:-1]:
-        if key not in node:
-            node[key] = {}
-        node = node[key]
-    node[keys[-1]] = body.value
+    def _read_and_patch():
+        with open(config_path) as f:
+            data = yaml.safe_load(f)
+        keys = body.path.split(".")
+        node = data
+        for key in keys[:-1]:
+            if key not in node:
+                node[key] = {}
+            node = node[key]
+        node[keys[-1]] = body.value
+        with open(config_path, "w") as f:
+            yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
 
-    with open(config_path, "w") as f:
-        yaml.dump(raw, f, default_flow_style=False, allow_unicode=True)
+    await asyncio.to_thread(_read_and_patch)
 
     return {"status": "updated", "path": body.path, "value": body.value}

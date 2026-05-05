@@ -4,11 +4,14 @@ All workflow execution events are published here and consumed by SSE endpoints.
 """
 import json
 import asyncio
+import logging
 from datetime import datetime, timezone
 from typing import AsyncGenerator
 from pydantic import BaseModel, Field
 import uuid
 from app import state
+
+log = logging.getLogger("ollamaclaw.events")
 
 
 class Event(BaseModel):
@@ -36,8 +39,8 @@ async def publish(event: Event) -> None:
             {"data": event.model_dump_json()},
             maxlen=1000,  # keep last 1000 events per stream
         )
-    except Exception:
-        pass  # Redis unavailable — degrade gracefully
+    except Exception as e:
+        log.debug("Event publish failed: %s", e)
 
 
 async def tail(run_id: str, last_id: str = "0") -> AsyncGenerator[str, None]:
@@ -55,10 +58,10 @@ async def tail(run_id: str, last_id: str = "0") -> AsyncGenerator[str, None]:
 
     stream_key = f"events:{run_id}"
     current_id = last_id
-    deadline = asyncio.get_event_loop().time() + 600  # 10 min max
+    deadline = asyncio.get_running_loop().time() + 600  # 10 min max
 
     try:
-        while asyncio.get_event_loop().time() < deadline:
+        while asyncio.get_running_loop().time() < deadline:
             try:
                 results = await state.redis_client.xread(
                     {stream_key: current_id},
@@ -85,8 +88,8 @@ async def tail(run_id: str, last_id: str = "0") -> AsyncGenerator[str, None]:
                             event_data = json.loads(data_str)
                             if event_data.get("event_type") in ("WorkflowCompleted", "WorkflowFailed"):
                                 return
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            log.debug("Event parse error: %s", e)
     except asyncio.CancelledError:
         return
 
