@@ -5,10 +5,7 @@ Usage: python cli.py setup
 """
 import typer
 import subprocess
-import sys
 import os
-import json
-import socket
 import time
 from pathlib import Path
 from typing import Optional
@@ -18,7 +15,6 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.prompt import Prompt, Confirm, IntPrompt
-from rich import print as rprint
 
 app = typer.Typer(help="OllamaClaw — Agentic Workflow Engine CLI")
 models_app = typer.Typer(help="Model management commands")
@@ -199,6 +195,9 @@ def _generate_caddyfile(hostname: str, include_webui: bool):
 def _update_docker_compose_with_domain(hostname: str):
     """Add webui + caddy services and volumes to docker-compose.yml."""
     dc_path = PROJECT_ROOT / "docker-compose.yml"
+    if not dc_path.exists():
+        console.print(f"[red]✗ docker-compose.yml not found at {dc_path}[/red]")
+        return
     with open(dc_path) as f:
         data = yaml.safe_load(f)
 
@@ -231,6 +230,9 @@ def _update_docker_compose_with_domain(hostname: str):
 def _update_docker_compose_local_webui():
     """Add webui service with exposed port 3000 (no caddy)."""
     dc_path = PROJECT_ROOT / "docker-compose.yml"
+    if not dc_path.exists():
+        console.print(f"[red]✗ docker-compose.yml not found at {dc_path}[/red]")
+        return
     with open(dc_path) as f:
         data = yaml.safe_load(f)
 
@@ -270,7 +272,12 @@ def _docker_start():
         raise typer.Exit(1)
 
     console.print("Starting OllamaClaw...")
-    subprocess.run(["docker", "compose", "up", "-d", "--build"], check=True)
+    try:
+        subprocess.run(["docker", "compose", "up", "-d", "--build"], check=True)
+    except subprocess.CalledProcessError as e:
+        console.print(f"[red]✗ Failed to start engine: docker compose exited with code {e.returncode}[/red]")
+        console.print("[dim]Run: docker compose logs — to see what went wrong[/dim]")
+        raise typer.Exit(1)
 
     port = _get_port_from_config()
     url = f"http://localhost:{port}/health"
@@ -429,8 +436,10 @@ def _wizard():
     # ------------------------------------------------------------------
     # STEP 4: Domain Packs (placeholder — Phase 1c)
     # ------------------------------------------------------------------
-    if assistant_type != "skip":
-        console.print("\n[bold]Step 4 of 6 — Domain Packs[/bold]")
+    console.print("\n[bold]Step 4 of 6 — Domain Packs[/bold]")
+    if assistant_type == "skip":
+        console.print("[dim]Skipped — no assistant type selected.[/dim]")
+    else:
         console.print(
             "[dim]Domain pack installation will be available once the pack registry is set up.[/dim]"
         )
@@ -698,8 +707,11 @@ def keygen(name: str = typer.Option("default", help="Key name")):
             title="New API Key (shown once)",
             border_style="yellow",
         ))
+    except httpx.ConnectError:
+        console.print("[red]✗ Engine is offline. Run: python cli.py start[/red]")
+        raise typer.Exit(1)
     except Exception as e:
-        console.print(f"[red]Failed to generate key: {e}[/red]")
+        console.print(f"[red]✗ Failed to generate key: {e}[/red]")
         raise typer.Exit(1)
 
 
