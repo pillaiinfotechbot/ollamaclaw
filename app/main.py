@@ -117,7 +117,7 @@ app.include_router(health_router, prefix="", tags=["System"])
 
 try:
     from app.routes.workflows import router as workflows_router
-    app.include_router(workflows_router, prefix="/workflows", tags=["Workflows"])
+    app.include_router(workflows_router)
 except ImportError:
     pass
 
