@@ -134,8 +134,9 @@ except ImportError:
     pass
 
 try:
-    from app.routes.models import router as models_router
+    from app.routes.models import router as models_router, config_router
     app.include_router(models_router, prefix="/models", tags=["Models"])
+    app.include_router(config_router)
 except ImportError:
     pass
 
