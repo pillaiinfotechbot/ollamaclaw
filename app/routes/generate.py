@@ -22,13 +22,14 @@ class GenerateWorkflowRequest(BaseModel):
 
 
 class GenerateWorkflowResponse(BaseModel):
+    model_config = {"json_schema_extra": {}}
     id: Optional[str] = None   # only set if save=True
     name: str
     description: str
     trigger: dict
     nodes: list
     edges: list
-    wwwh_context: Optional[dict] = None
+    wwwh_context: Optional[dict] = None  # None when use_wwwh=False
 
 
 class GenerateNodeRequest(BaseModel):
@@ -124,7 +125,7 @@ Available types: trigger.api, llm, agent, tool, http, decision, transform, outpu
 Choose the most appropriate type for the description.
 """
     try:
-        result = await llm_module.complete(prompt, category="fast", temperature=0.2)
+        result = await llm_module.complete(prompt, category="fast", temperature=0.0)
         result = result.strip()
         if result.startswith("```"):
             lines = result.split("\n")
