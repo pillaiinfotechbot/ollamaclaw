@@ -3,6 +3,7 @@ Node executors — BaseNode interface and all node type implementations.
 Each node receives input_data dict, returns output_data dict.
 """
 import asyncio
+import json
 import logging
 from abc import ABC, abstractmethod
 from typing import Any
@@ -158,7 +159,6 @@ class HTTPNode(BaseNode):
         elif isinstance(body, str):
             rendered = self._render_template(body, input_data)
             try:
-                import json
                 json_body = json.loads(rendered)
             except Exception:
                 content = rendered.encode()
@@ -352,6 +352,7 @@ class DecisionNode(BaseNode):
         category = self.config.get("model_category", "fast")
 
         if not branches:
+            log.warning("DecisionNode %s has no branches configured — passing through", self.node_id)
             await self._emit("NodeCompleted", {"output": input_data})
             return {**input_data, "_branch": None}
 
@@ -461,30 +462,42 @@ class HumanNode(BaseNode):
         human_response = None
         poll_interval = 2  # seconds
         elapsed = 0
+        last_id = "$"  # Start from "now" — only new events after this node starts
 
         while timeout_secs == 0 or elapsed < timeout_secs:
             try:
                 if state.redis_client:
                     stream_key = f"events:{self.run_id}"
-                    results = await state.redis_client.xread({stream_key: "0"}, count=100)
+                    # Use XREAD with block=1900ms (just under poll_interval * 1000)
+                    results = await state.redis_client.xread(
+                        {stream_key: last_id},
+                        count=50,
+                        block=1900,
+                    )
                     if results:
                         for _, messages in results:
-                            for _, fields in messages:
+                            for msg_id, fields in messages:
+                                last_id = msg_id  # advance cursor
                                 data_str = fields.get(b"data", fields.get("data", "{}"))
                                 if isinstance(data_str, bytes):
                                     data_str = data_str.decode()
-                                import json as _json
-                                event_data = _json.loads(data_str)
+                                try:
+                                    event_data = json.loads(data_str)
+                                except Exception:
+                                    continue
                                 if (event_data.get("event_type") == "HumanResponse"
                                         and event_data.get("node_id") == self.node_id):
                                     human_response = event_data.get("payload", {}).get("response", {})
                                     break
                         if human_response is not None:
                             break
+                else:
+                    await asyncio.sleep(poll_interval)
+            except asyncio.CancelledError:
+                return {**input_data, "human_response": {"cancelled": True}}
             except Exception:
-                pass
+                await asyncio.sleep(poll_interval)
 
-            await asyncio.sleep(poll_interval)
             elapsed += poll_interval
 
         if human_response is None:

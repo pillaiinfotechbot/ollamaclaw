@@ -10,6 +10,7 @@ import os
 from collections import defaultdict
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from app.db import Workflow, WorkflowRun, NodeExecution, async_session_factory
 from app.events import publish, Event
 from app.nodes import get_node
@@ -306,18 +307,23 @@ async def _run_dag(
         max_retries = get("engine.node_max_retries", 2)
 
         async with async_session_factory() as s:
-            ne = NodeExecution(
-                id=f"{run_id}-{node_id}",
-                run_id=run_id,
-                node_id=node_id,
-                node_type=node_type,
-                status="running",
-                input_data=input_data,
-                started_at=datetime.now(timezone.utc),
-                retry_count=0,
-            )
-            s.add(ne)
-            await s.commit()
+            try:
+                ne = NodeExecution(
+                    id=f"{run_id}-{node_id}",
+                    run_id=run_id,
+                    node_id=node_id,
+                    node_type=node_type,
+                    status="running",
+                    input_data=input_data,
+                    started_at=datetime.now(timezone.utc),
+                    retry_count=0,
+                )
+                s.add(ne)
+                await s.commit()
+            except IntegrityError:
+                # Node already registered by a parallel branch — this is a duplicate
+                log.debug("NodeExecution %s-%s already exists (parallel branch), skipping insert", run_id, node_id)
+                await s.rollback()
 
         await register_active_node(run_id, node_id)
 
@@ -359,7 +365,12 @@ async def _run_dag(
                             filtered.append(edge["to"])
                     if filtered:
                         next_nodes = filtered
-                    # else: no matching condition edges, fall through to all successors
+                    else:
+                        log.warning(
+                            "DecisionNode %s chose branch '%s' but no edge has condition='%s'. "
+                            "Routing to all %d successors.",
+                            node_id, branch_label, branch_label, len(next_nodes)
+                        )
 
                 if len(next_nodes) > 1:
                     await asyncio.gather(*[run_node(nid, output) for nid in next_nodes])
