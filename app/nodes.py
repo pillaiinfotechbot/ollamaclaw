@@ -1,0 +1,284 @@
+"""
+Node executors — BaseNode interface and all node type implementations.
+Each node receives input_data dict, returns output_data dict.
+"""
+import asyncio
+import logging
+from abc import ABC, abstractmethod
+from typing import Any
+import httpx
+from jinja2 import Environment, BaseLoader
+from app import llm
+from app.events import publish, Event
+
+log = logging.getLogger("ollamaclaw.nodes")
+_jinja = Environment(loader=BaseLoader())
+
+
+class BaseNode(ABC):
+    """Base interface for all node executors."""
+
+    node_type: str = "base"
+
+    def __init__(self, node_id: str, config: dict, run_id: str):
+        self.node_id = node_id
+        self.config = config
+        self.run_id = run_id
+
+    @abstractmethod
+    async def execute(self, input_data: dict) -> dict:
+        """Execute this node. Returns output_data dict."""
+        ...
+
+    async def _emit(self, event_type: str, payload: dict = None):
+        await publish(Event(
+            event_type=event_type,
+            run_id=self.run_id,
+            node_id=self.node_id,
+            source=f"node:{self.node_type}",
+            payload=payload or {},
+        ))
+
+    def _render_template(self, template_str: str, data: dict) -> str:
+        """Render a Jinja2 template string with the given data."""
+        try:
+            tmpl = _jinja.from_string(template_str)
+            return tmpl.render(**data)
+        except Exception as e:
+            log.warning("Template render failed: %s", e)
+            return template_str
+
+
+# --- trigger.api node ---------------------------------------------------------
+
+class TriggerApiNode(BaseNode):
+    """
+    Trigger node for API-initiated workflows.
+    Simply passes trigger_data through as output.
+    config: {} (no config needed)
+    input_data: the trigger payload from POST /workflows/{id}/run
+    output: same as input_data
+    """
+    node_type = "trigger.api"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+        await self._emit("NodeCompleted", {"output": input_data})
+        return input_data
+
+
+# --- llm node -----------------------------------------------------------------
+
+class LLMNode(BaseNode):
+    """
+    LLM completion node.
+    config:
+      prompt_template: str -- Jinja2 template, receives input_data as variables
+      model_category: str -- which model category to use (default: "agent")
+      system_prompt: str -- optional system prompt override
+      temperature: float -- default 0.7
+      max_tokens: int -- default 2048
+      stream: bool -- whether to stream tokens as events (default False)
+    output: {"text": str, "model_category": str}
+    """
+    node_type = "llm"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+
+        prompt_template = self.config.get("prompt_template", "{{input}}")
+        category = self.config.get("model_category", "agent")
+        system_prompt = self.config.get("system_prompt", "You are a helpful assistant.")
+        temperature = float(self.config.get("temperature", 0.7))
+        max_tokens = int(self.config.get("max_tokens", 2048))
+        should_stream = self.config.get("stream", False)
+
+        prompt = self._render_template(prompt_template, input_data)
+
+        try:
+            if should_stream:
+                full_text = ""
+                async for chunk in llm.stream_complete(
+                    prompt,
+                    category=category,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                ):
+                    full_text += chunk
+                    await self._emit("TokenStream", {"token": chunk, "node_type": self.node_type})
+                result_text = full_text
+            else:
+                result_text = await llm.complete(
+                    prompt,
+                    category=category,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+        except Exception as e:
+            await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
+            raise
+
+        output = {"text": result_text, "model_category": category}
+        await self._emit("NodeCompleted", {"output": output})
+        return output
+
+
+# --- http node ----------------------------------------------------------------
+
+class HTTPNode(BaseNode):
+    """
+    HTTP request node -- calls any external API.
+    config:
+      method: str -- GET, POST, PUT, DELETE, PATCH (default: GET)
+      url: str -- Jinja2 template
+      headers: dict -- optional, values can be Jinja2 templates
+      body: dict|str -- optional request body, Jinja2 template if string
+      timeout: int -- seconds (default 30)
+    output: {"status_code": int, "body": str|dict, "headers": dict}
+    """
+    node_type = "http"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+
+        method = self.config.get("method", "GET").upper()
+        url = self._render_template(self.config.get("url", ""), input_data)
+        timeout = int(self.config.get("timeout", 30))
+
+        raw_headers = self.config.get("headers", {})
+        headers = {k: self._render_template(str(v), input_data) for k, v in raw_headers.items()}
+
+        body = self.config.get("body")
+        json_body = None
+        content = None
+        if isinstance(body, dict):
+            json_body = body
+        elif isinstance(body, str):
+            rendered = self._render_template(body, input_data)
+            try:
+                import json
+                json_body = json.loads(rendered)
+            except Exception:
+                content = rendered.encode()
+
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.request(
+                    method=method,
+                    url=url,
+                    headers=headers,
+                    json=json_body,
+                    content=content,
+                )
+            try:
+                resp_body = resp.json()
+            except Exception:
+                resp_body = resp.text
+
+            output = {
+                "status_code": resp.status_code,
+                "body": resp_body,
+                "headers": dict(resp.headers),
+            }
+            await self._emit("NodeCompleted", {"output": {"status_code": resp.status_code}})
+            return output
+
+        except Exception as e:
+            await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
+            raise
+
+
+# --- transform node -----------------------------------------------------------
+
+class TransformNode(BaseNode):
+    """
+    Data transformation node -- Jinja2 template or Python expression.
+    config:
+      expression: str -- Jinja2 template (mode=jinja) or Python expression (mode=python)
+      mode: str -- "jinja" (default) or "python"
+      output_key: str -- key to store result under (default: "result")
+    output: {output_key: transformed_value}
+    """
+    node_type = "transform"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+
+        expression = self.config.get("expression", "{{input}}")
+        mode = self.config.get("mode", "jinja")
+        output_key = self.config.get("output_key", "result")
+
+        try:
+            if mode == "python":
+                safe_builtins = {"len": len, "str": str, "int": int, "float": float,
+                                 "list": list, "dict": dict, "bool": bool, "None": None}
+                # intentional restricted eval for transform expressions
+                result = eval(expression, {"__builtins__": safe_builtins}, input_data)  # noqa: S307
+            else:
+                result = self._render_template(expression, input_data)
+
+            output = {output_key: result, **input_data}
+            await self._emit("NodeCompleted", {"output": {output_key: str(result)[:200]}})
+            return output
+
+        except Exception as e:
+            await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
+            raise
+
+
+# --- output node --------------------------------------------------------------
+
+class OutputNode(BaseNode):
+    """
+    Terminal node -- stores final result on the WorkflowRun.
+    config:
+      output_key: str -- which input_data key to use as the final result (default: uses all input_data)
+    output: input_data (pass-through)
+    """
+    node_type = "output"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+
+        output_key = self.config.get("output_key")
+        if output_key and output_key in input_data:
+            result = {output_key: input_data[output_key]}
+        else:
+            result = input_data
+
+        await self._emit("NodeCompleted", {"output": result})
+        return result
+
+
+# --- Node registry ------------------------------------------------------------
+
+NODE_REGISTRY: dict[str, type[BaseNode]] = {
+    "trigger.api": TriggerApiNode,
+    "llm": LLMNode,
+    "http": HTTPNode,
+    "transform": TransformNode,
+    "output": OutputNode,
+}
+
+
+def get_node(node_id: str, node_type: str, config: dict, run_id: str) -> BaseNode:
+    """
+    Instantiate the correct node class for the given type.
+    Returns a stub node that logs a warning for unknown types.
+    """
+    cls = NODE_REGISTRY.get(node_type)
+    if cls is None:
+        _nt = node_type
+
+        class StubNode(BaseNode):
+            node_type = _nt  # type: ignore
+
+            async def execute(self, input_data: dict) -> dict:
+                log.warning("Stub node executed for type '%s' (not yet implemented)", _nt)
+                await self._emit("NodeCompleted", {"output": input_data, "stub": True})
+                return input_data
+
+        return StubNode(node_id, config, run_id)
+    return cls(node_id, config, run_id)

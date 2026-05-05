@@ -1,7 +1,7 @@
 """
 Workflow and run management routes.
 """
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
@@ -15,6 +15,12 @@ from app.auth import require_auth, ApiKey
 from app.events import tail, publish, Event
 
 router = APIRouter()
+
+
+async def execute_workflow_task(run_id: str, workflow_id: str) -> None:
+    """Background task wrapper for workflow execution."""
+    from app.engine import execute_workflow
+    await execute_workflow(run_id, workflow_id)
 
 # ─── Pydantic schemas ────────────────────────────────────────────────────────
 
@@ -168,6 +174,7 @@ async def delete_workflow(
 async def trigger_run(
     workflow_id: str,
     body: RunTriggerRequest,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_session),
     _: ApiKey = Depends(require_auth),
 ):
@@ -186,6 +193,8 @@ async def trigger_run(
     session.add(run)
     await session.commit()
     await session.refresh(run)
+
+    background_tasks.add_task(execute_workflow_task, run.id, workflow_id)
 
     # Publish WorkflowTriggered event
     await publish(Event(

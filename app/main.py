@@ -79,6 +79,12 @@ async def lifespan(app: FastAPI):
     # 7. Start config hot-reload watcher
     watcher_task = asyncio.create_task(watch_config(), name="config-watcher")
 
+    # 8. Preload engine module
+    try:
+        from app import engine as _engine  # noqa: F401
+    except ImportError:
+        pass
+
     log.info("OllamaClaw ready")
 
     yield
