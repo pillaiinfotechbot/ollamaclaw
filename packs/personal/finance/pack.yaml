@@ -1,0 +1,5 @@
+name: personal/finance
+version: 1.0.0
+display_name: Personal Finance Assistant
+description: Budgeting, expense tracking, investment research, savings planning
+tags: [personal, finance, budget, investing]

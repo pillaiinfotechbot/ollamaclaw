@@ -1,0 +1,5 @@
+name: personal/travel
+version: 1.0.0
+display_name: Travel Assistant
+description: Trip planning, itineraries, booking research, packing lists, local tips
+tags: [personal, travel, itinerary, planning]

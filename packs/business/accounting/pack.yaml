@@ -1,0 +1,5 @@
+name: business/accounting
+version: 1.0.0
+display_name: Accounting Assistant
+description: Invoice processing, expense categorisation, reconciliation, financial summaries
+tags: [business, accounting, finance, invoices]

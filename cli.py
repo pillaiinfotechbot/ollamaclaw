@@ -19,6 +19,8 @@ from rich.prompt import Prompt, Confirm, IntPrompt
 app = typer.Typer(help="OllamaClaw — Agentic Workflow Engine CLI")
 models_app = typer.Typer(help="Model management commands")
 app.add_typer(models_app, name="models")
+pack_app = typer.Typer(help="Domain pack management")
+app.add_typer(pack_app, name="pack")
 console = Console()
 
 PROVIDERS = [
@@ -434,16 +436,65 @@ def _wizard():
         env_values["ASSISTANT_TYPE"] = assistant_type
 
     # ------------------------------------------------------------------
-    # STEP 4: Domain Packs (placeholder — Phase 1c)
+    # STEP 4: Domain Pack Selection
     # ------------------------------------------------------------------
-    console.print("\n[bold]Step 4 of 6 — Domain Packs[/bold]")
-    if assistant_type == "skip":
-        console.print("[dim]Skipped — no assistant type selected.[/dim]")
+    console.rule("[bold]Step 4 of 6 — Domain Packs[/bold]")
+
+    wizard_state: dict = {}
+
+    if assistant_type != "skip":
+        # Try to fetch registry
+        console.print("Fetching available packs from registry...")
+        try:
+            from app.packs import fetch_registry, install_pack
+            registry = fetch_registry(timeout=10)
+            packs = registry.get("packs", {})
+
+            if packs:
+                # Filter by assistant type
+                filtered = {}
+                for pid, info in packs.items():
+                    if assistant_type == "both":
+                        filtered[pid] = info
+                    elif pid.startswith(assistant_type + "/"):
+                        filtered[pid] = info
+
+                if filtered:
+                    console.print(f"\nAvailable packs ({len(filtered)}):")
+                    pack_ids = list(filtered.keys())
+                    for i, pid in enumerate(pack_ids, 1):
+                        info = filtered[pid]
+                        console.print(f"  [{i}] [cyan]{pid}[/cyan] — {info.get('description', '')}")
+
+                    console.print("\nEnter pack numbers to install (comma-separated), or press Enter to skip:")
+                    selection = Prompt.ask("Packs", default="")
+
+                    selected_packs = []
+                    if selection.strip():
+                        for s in selection.split(","):
+                            s = s.strip()
+                            try:
+                                idx = int(s) - 1
+                                if 0 <= idx < len(pack_ids):
+                                    selected_packs.append(pack_ids[idx])
+                            except ValueError:
+                                pass
+
+                    if selected_packs:
+                        console.print(f"\nWill install: {', '.join(selected_packs)}")
+                        # Store for install after start
+                        wizard_state["packs_to_install"] = selected_packs
+                        wizard_state["registry"] = registry
+                    else:
+                        console.print("[dim]No packs selected.[/dim]")
+                else:
+                    console.print(f"[dim]No packs available for type '{assistant_type}'.[/dim]")
+            else:
+                console.print("[dim]Registry empty or unavailable. Packs can be installed later with: python cli.py pack install[/dim]")
+        except Exception as e:
+            console.print(f"[yellow]Could not load pack registry: {e}. Install packs later with: python cli.py pack install[/yellow]")
     else:
-        console.print(
-            "[dim]Domain pack installation will be available once the pack registry is set up.[/dim]"
-        )
-        console.print(f"[dim]Your selection has been saved: {assistant_type}[/dim]")
+        console.print("[dim]Skipped — no assistant type selected.[/dim]")
 
     # ------------------------------------------------------------------
     # STEP 5: Server Settings
@@ -545,6 +596,11 @@ def _wizard():
     # Start engine?
     if Confirm.ask("Start the engine now?", default=True):
         _docker_start()
+        if wizard_state.get("packs_to_install"):
+            console.print("\nInstalling selected packs...")
+            from app.packs import install_pack
+            for pack_id in wizard_state["packs_to_install"]:
+                install_pack(pack_id, registry=wizard_state.get("registry"), force=False)
         _generate_first_api_key(port)
     else:
         console.print(
@@ -713,6 +769,66 @@ def keygen(name: str = typer.Option("default", help="Key name")):
     except Exception as e:
         console.print(f"[red]✗ Failed to generate key: {e}[/red]")
         raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------------------
+# pack subcommands
+# ---------------------------------------------------------------------------
+
+@pack_app.command("install")
+def pack_install(
+    pack_id: str = typer.Argument(..., help="Pack ID e.g. business/sales"),
+    force: bool = typer.Option(False, "--force", help="Reinstall even if already installed"),
+):
+    """Install a domain pack from the registry."""
+    from app.packs import fetch_registry, install_pack
+    console.print("Fetching registry...")
+    registry = fetch_registry()
+    success = install_pack(pack_id, registry=registry, force=force)
+    if success:
+        console.print(f"[green]✓ Pack '{pack_id}' installed.[/green]")
+    else:
+        raise typer.Exit(1)
+
+
+@pack_app.command("list")
+def pack_list():
+    """List installed packs."""
+    from app.packs import list_installed
+    installed = list_installed()
+    if not installed:
+        console.print("[yellow]No packs installed. Run: python cli.py pack install business/sales[/yellow]")
+        return
+    table = Table(title="Installed Packs")
+    table.add_column("Pack ID")
+    table.add_column("Display Name")
+    table.add_column("Version")
+    table.add_column("Installed At")
+    for p in installed:
+        table.add_row(
+            p["pack"],
+            p.get("display_name", "—"),
+            p.get("version", "—"),
+            p.get("installed_at", "—")[:10],
+        )
+    console.print(table)
+
+
+@pack_app.command("update")
+def pack_update():
+    """Update all installed packs to latest versions."""
+    from app.packs import update_all
+    results = update_all()
+    for pack_id, status in results.items():
+        colour = "green" if status == "updated" else "blue" if status == "up_to_date" else "red"
+        console.print(f"  [{colour}]{pack_id}: {status}[/{colour}]")
+
+
+@pack_app.command("remove")
+def pack_remove(pack_id: str = typer.Argument(..., help="Pack ID to remove")):
+    """Remove a pack from the installed list."""
+    from app.packs import remove_pack
+    remove_pack(pack_id)
 
 
 # ---------------------------------------------------------------------------

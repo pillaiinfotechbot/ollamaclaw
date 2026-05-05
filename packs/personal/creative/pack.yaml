@@ -1,0 +1,5 @@
+name: personal/creative
+version: 1.0.0
+display_name: Creative Assistant
+description: Writing assistance, brainstorming, content creation, idea development
+tags: [personal, creative, writing, brainstorming]

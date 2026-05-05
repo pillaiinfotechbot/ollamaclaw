@@ -1,0 +1,5 @@
+name: personal/productivity
+version: 1.0.0
+display_name: Productivity Assistant
+description: Task management, calendar planning, focus sessions, deadline tracking
+tags: [personal, productivity, tasks, planning]

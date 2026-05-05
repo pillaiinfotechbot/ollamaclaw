@@ -1,0 +1,23 @@
+{
+  "name": "Qualify a Lead",
+  "description": "Research a prospect and produce a qualification score with recommended next steps",
+  "trigger": {"type": "api", "config": {}},
+  "nodes": [
+    {"id": "n1", "type": "trigger.api", "config": {}, "label": "Receive Lead"},
+    {"id": "n2", "type": "agent", "config": {"expert_name": "lead_qualifier", "task_description": "Qualify this lead and score against our ICP: {{input}}"}, "label": "Qualify Lead"},
+    {"id": "n3", "type": "decision", "config": {"model_category": "fast", "prompt": "Based on this qualification result, route to: hot_lead (score>=7), warm_lead (score 4-6), or cold_lead (score<=3). Result: {{input}}", "branches": {"hot_lead": "n4", "warm_lead": "n5", "cold_lead": "n6"}}, "label": "Route by Score"},
+    {"id": "n4", "type": "agent", "config": {"expert_name": "proposal_writer", "task_description": "Draft an immediate outreach email for this hot lead: {{input}}"}, "label": "Draft Outreach"},
+    {"id": "n5", "type": "llm", "config": {"model_category": "fast", "prompt_template": "Add this lead to a nurture sequence. Write a 3-touch email sequence for: {{input}}"}, "label": "Nurture Sequence"},
+    {"id": "n6", "type": "output", "config": {"output_key": "result"}, "label": "Disqualify"},
+    {"id": "n7", "type": "output", "config": {"output_key": "result"}, "label": "Output"}
+  ],
+  "edges": [
+    {"from": "n1", "to": "n2"},
+    {"from": "n2", "to": "n3"},
+    {"from": "n3", "to": "n4", "condition": "hot_lead"},
+    {"from": "n3", "to": "n5", "condition": "warm_lead"},
+    {"from": "n3", "to": "n6", "condition": "cold_lead"},
+    {"from": "n4", "to": "n7"},
+    {"from": "n5", "to": "n7"}
+  ]
+}

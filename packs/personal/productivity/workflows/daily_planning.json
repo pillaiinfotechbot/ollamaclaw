@@ -1,0 +1,14 @@
+{
+  "name": "Daily Planning Session",
+  "description": "Generate a prioritised daily plan from your task list",
+  "trigger": {"type": "api", "config": {}},
+  "nodes": [
+    {"id": "n1", "type": "trigger.api", "config": {}, "label": "Receive Task List"},
+    {"id": "n2", "type": "agent", "config": {"expert_name": "task_planner", "task_description": "Create a prioritised daily plan from these tasks: {{input}}"}, "label": "Plan Day"},
+    {"id": "n3", "type": "output", "config": {"output_key": "daily_plan"}, "label": "Save Plan"}
+  ],
+  "edges": [
+    {"from": "n1", "to": "n2"},
+    {"from": "n2", "to": "n3"}
+  ]
+}

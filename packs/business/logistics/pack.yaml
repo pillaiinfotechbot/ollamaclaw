@@ -1,0 +1,5 @@
+name: business/logistics
+version: 1.0.0
+display_name: Logistics Assistant
+description: Shipment tracking, inventory management, supplier communications, route optimisation
+tags: [business, logistics, inventory, shipping]

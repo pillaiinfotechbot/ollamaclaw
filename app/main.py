@@ -54,7 +54,7 @@ async def lifespan(app: FastAPI):
 
     # 3. Create /data subdirs
     data_dir = Path(os.getenv("DATA_DIR", "./data"))
-    for subdir in ("experts", "tools", "models", "logs"):
+    for subdir in ("experts", "tools", "models", "logs", "workflows"):
         (data_dir / subdir).mkdir(parents=True, exist_ok=True)
 
     # 4. Init DB (creates tables, enables WAL)

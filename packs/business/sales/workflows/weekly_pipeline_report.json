@@ -1,0 +1,14 @@
+{
+  "name": "Weekly Pipeline Report",
+  "description": "Analyse CRM pipeline data and generate a weekly sales report",
+  "trigger": {"type": "schedule", "config": {"cron": "0 8 * * 1"}},
+  "nodes": [
+    {"id": "n1", "type": "trigger.schedule", "config": {"cron": "0 8 * * 1"}, "label": "Monday 8am"},
+    {"id": "n2", "type": "agent", "config": {"expert_name": "pipeline_analyst", "task_description": "Analyse our current sales pipeline and produce a weekly report with forecast, risks, and recommendations"}, "label": "Analyse Pipeline"},
+    {"id": "n3", "type": "output", "config": {"output_key": "weekly_report"}, "label": "Save Report"}
+  ],
+  "edges": [
+    {"from": "n1", "to": "n2"},
+    {"from": "n2", "to": "n3"}
+  ]
+}
