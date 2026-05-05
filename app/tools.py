@@ -208,11 +208,12 @@ async def sandbox_test(tool_entry: dict, test_input: dict = None) -> tuple[bool,
     # Build test script
     if test_input:
         args = ", ".join(f"{k}={repr(v)}" for k, v in test_input.items())
-        test_call = f"\nresult = {func_name}({args})\nprint('SANDBOX_OK:', result)"
+        test_lines = [f"result = {func_name}({args})", "print('SANDBOX_OK:', result)"]
     else:
-        test_call = f"\nresult = {func_name}()\nprint('SANDBOX_OK:', result)"
+        test_lines = [f"result = {func_name}()", "print('SANDBOX_OK:', result)"]
 
-    test_script = code + "\n\ntry:\n" + "    " + test_call.strip() + "\nexcept Exception as e:\n    print('SANDBOX_ERR:', e)"
+    indented_test = "\n".join("    " + line for line in test_lines)
+    test_script = code + "\n\ntry:\n" + indented_test + "\nexcept Exception as e:\n    print('SANDBOX_ERR:', e)"
 
     def run_subprocess():
         return subprocess.run(
