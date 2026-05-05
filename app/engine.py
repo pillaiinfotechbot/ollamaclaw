@@ -617,6 +617,132 @@ async def _meta_upgrade_tools() -> None:
         log.warning("Meta-agent: tool upgrade routine failed: %s", e)
 
 
+# ─── Workflow Generator ────────────────────────────────────────────────────────
+
+class WorkflowGenerator:
+    """
+    Generates workflow DAGs from natural language goals using LLM.
+    Optionally runs WWWH (Who/Why/What/How) intake before generating.
+    """
+
+    async def generate(
+        self,
+        goal: str,
+        wwwh_context: dict = None,
+        session=None,
+    ) -> dict:
+        """
+        Generate a workflow DAG JSON from a natural language goal.
+        Returns a dict with: name, description, trigger, nodes, edges.
+        """
+        from app import llm as llm_module
+
+        context_str = ""
+        if wwwh_context:
+            context_str = f"""
+Context gathered:
+- WHO (who will use this): {wwwh_context.get('who', 'not specified')}
+- WHY (purpose): {wwwh_context.get('why', 'not specified')}
+- WHAT (desired outcome): {wwwh_context.get('what', 'not specified')}
+- HOW (approach): {wwwh_context.get('how', 'not specified')}
+"""
+
+        prompt = f"""Generate a workflow DAG for this goal: {goal}
+{context_str}
+Return ONLY valid JSON (no markdown fences) with this exact structure:
+{{
+  "name": "workflow name",
+  "description": "what this workflow does",
+  "trigger": {{"type": "api", "config": {{}}}},
+  "nodes": [
+    {{"id": "n1", "type": "trigger.api", "config": {{}}, "label": "Start"}},
+    {{"id": "n2", "type": "llm", "config": {{"prompt_template": "...", "model_category": "agent"}}, "label": "Process"}},
+    {{"id": "n3", "type": "output", "config": {{"output_key": "result"}}, "label": "Output"}}
+  ],
+  "edges": [
+    {{"from": "n1", "to": "n2"}},
+    {{"from": "n2", "to": "n3"}}
+  ]
+}}
+
+Available node types: trigger.api, trigger.schedule, llm, agent, tool, http, decision, parallel, merge, transform, human, output
+Rules:
+- First node must be a trigger (trigger.api for API-triggered workflows)
+- Last node(s) must be output type
+- edges must form a valid DAG (no cycles)
+- Use agent nodes for tasks requiring expertise/reasoning
+- Use llm nodes for simple text generation/transformation
+- Use http nodes to call external APIs
+- Keep it minimal: 3-6 nodes for simple goals, up to 10 for complex ones
+"""
+
+        result = await llm_module.complete(prompt, category="orchestrator", temperature=0.2)
+
+        # Strip markdown fences if present
+        result = result.strip()
+        if result.startswith("```"):
+            lines = result.split("\n")
+            result = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:])
+
+        try:
+            dag = json.loads(result)
+        except json.JSONDecodeError as e:
+            # Try to extract JSON from partial response
+            import re
+            json_match = re.search(r'\{.*\}', result, re.DOTALL)
+            if json_match:
+                dag = json.loads(json_match.group())
+            else:
+                raise ValueError(f"LLM returned invalid JSON: {e}. Response: {result[:200]}")
+
+        # Validate required fields
+        for field in ["name", "nodes", "edges", "trigger"]:
+            if field not in dag:
+                raise ValueError(f"Generated DAG missing required field: {field}")
+
+        if not dag["nodes"]:
+            raise ValueError("Generated DAG has no nodes")
+
+        # Ensure description exists
+        dag.setdefault("description", goal)
+
+        return dag
+
+    async def wwwh_intake(self, goal: str) -> dict:
+        """
+        Run WWWH intake: generate clarifying questions and answer them using LLM.
+        Returns {who, why, what, how} dict.
+        This is LLM-driven (not interactive) — the LLM infers context from the goal.
+        """
+        from app import llm as llm_module
+
+        prompt = f"""For this automation goal, infer the context:
+Goal: {goal}
+
+Return JSON with exactly these 4 keys:
+{{
+  "who": "who will use this workflow (role/persona)",
+  "why": "why they need it (problem being solved)",
+  "what": "what the workflow should produce (outcome)",
+  "how": "how it should work (approach/steps)"
+}}
+Return ONLY the JSON, no markdown.
+"""
+        result = await llm_module.complete(prompt, category="fast", temperature=0.0)
+        result = result.strip()
+        if result.startswith("```"):
+            lines = result.split("\n")
+            result = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:])
+        try:
+            return json.loads(result)
+        except Exception:
+            return {"who": "user", "why": goal, "what": goal, "how": "automated"}
+
+
+# Module-level singleton
+workflow_generator = WorkflowGenerator()
+
+
 def _dead_letter(run_id: str, workflow_id: str, error: str) -> None:
     """Append failed run info to dead-letter log file."""
     try:
