@@ -252,6 +252,40 @@ class OutputNode(BaseNode):
         return result
 
 
+# --- agent node ---------------------------------------------------------------
+
+class AgentNode(BaseNode):
+    """
+    Expert agent node — selects best expert and executes task with memory.
+    config:
+      expert_name: str — optional, force a specific expert
+      task_description: str — Jinja2 template for the task
+    output: {"result": str, "expert": str, "memories_used": int}
+    """
+    node_type = "agent"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+
+        expert_name = self.config.get("expert_name")
+        task_template = self.config.get("task_description", "Complete the following task: {{input}}")
+        task_description = self._render_template(task_template, input_data)
+
+        try:
+            from app.experts import run_expert_task
+            output = await run_expert_task(
+                task_description=task_description,
+                input_data=input_data,
+                expert_name=expert_name,
+            )
+        except Exception as e:
+            await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
+            raise
+
+        await self._emit("NodeCompleted", {"output": {"expert": output.get("expert"), "memories_used": output.get("memories_used")}})
+        return output
+
+
 # --- Node registry ------------------------------------------------------------
 
 NODE_REGISTRY: dict[str, type[BaseNode]] = {
@@ -260,6 +294,7 @@ NODE_REGISTRY: dict[str, type[BaseNode]] = {
     "http": HTTPNode,
     "transform": TransformNode,
     "output": OutputNode,
+    "agent": AgentNode,
 }
 
 

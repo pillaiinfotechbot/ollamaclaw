@@ -61,6 +61,10 @@ async def lifespan(app: FastAPI):
     await init_db()
     log.info("Database initialised")
 
+    # 4b. Load expert registry
+    from app.experts import load_registry as load_expert_registry
+    await load_expert_registry()
+
     # 5. Ping Redis
     try:
         import redis.asyncio as aioredis
@@ -129,7 +133,7 @@ except ImportError:
 
 try:
     from app.routes.experts import router as experts_router
-    app.include_router(experts_router, prefix="/experts", tags=["Experts"])
+    app.include_router(experts_router)
 except ImportError:
     pass
 
