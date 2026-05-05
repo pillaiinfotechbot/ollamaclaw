@@ -29,6 +29,13 @@ class CreateExpertRequest(BaseModel):
     model_category: str = "agent"
 
 
+class PatchExpertRequest(BaseModel):
+    domain: Optional[str] = None
+    system_prompt: Optional[str] = None
+    tool_affinity: Optional[list[str]] = None
+    model_category: Optional[str] = None
+
+
 class MemoryEntryResponse(BaseModel):
     ts: str
     task: str
@@ -85,7 +92,7 @@ async def get_expert(name: str, _: ApiKey = Depends(require_auth)):
 @router.patch("/{name}", response_model=ExpertProfileResponse)
 async def update_expert(
     name: str,
-    body: dict,
+    body: PatchExpertRequest,
     _: ApiKey = Depends(require_auth),
 ):
     """Update fields on an expert profile."""
@@ -98,7 +105,7 @@ async def update_expert(
         "tool_affinity": expert.tool_affinity,
         "model_category": expert.model_category,
     }
-    current.update(body)
+    current.update(body.model_dump(exclude_none=True))
     updated = await experts_module.save_profile(current)
     return ExpertProfileResponse(
         name=updated.name, domain=updated.domain,
@@ -121,6 +128,9 @@ async def get_expert_memory(name: str, _: ApiKey = Depends(require_auth)):
 @router.delete("/{name}/memory")
 async def clear_expert_memory(name: str, _: ApiKey = Depends(require_auth)):
     """Clear all memory entries for an expert (delete .jsonl file)."""
+    expert = experts_module.get_profile(name)
+    if not expert:
+        raise HTTPException(status_code=404, detail=f"Expert '{name}' not found")
     experts_dir = Path(os.getenv("DATA_DIR", "./data")) / "experts"
     memory_file = experts_dir / f"{name}.jsonl"
     if memory_file.exists():

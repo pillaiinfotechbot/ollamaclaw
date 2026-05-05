@@ -122,7 +122,7 @@ model_category: agent
     yaml_text = yaml_text.strip()
     if yaml_text.startswith("```"):
         lines = yaml_text.split("\n")
-        yaml_text = "\n".join(lines[1:-1] if lines[-1] == "```" else lines[1:])
+        yaml_text = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:])
 
     try:
         data = yaml.safe_load(yaml_text)
@@ -166,11 +166,13 @@ def _embed_text(text: str) -> np.ndarray:
 
 
 def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
-    """Cosine similarity between two vectors (handles different lengths)."""
-    min_len = min(len(a), len(b))
-    if min_len == 0:
+    """Cosine similarity — pads shorter vector with zeros."""
+    max_len = max(len(a), len(b))
+    if max_len == 0:
         return 0.0
-    return float(np.dot(a[:min_len], b[:min_len]))
+    a_pad = np.pad(a, (0, max_len - len(a)))
+    b_pad = np.pad(b, (0, max_len - len(b)))
+    return float(np.dot(a_pad, b_pad))
 
 
 async def select_expert(task_description: str) -> tuple[Optional[ExpertProfile], float]:
@@ -247,8 +249,13 @@ async def write_memory(expert_name: str, entry: MemoryEntry) -> None:
     """Append a memory entry to the expert's JSONL file."""
     path = EXPERTS_DIR() / f"{expert_name}.jsonl"
     line = json.dumps(entry.to_dict()) + "\n"
+
+    def _append_line():
+        with path.open("a") as f:
+            f.write(line)
+
     try:
-        await asyncio.to_thread(lambda: path.open("a").write(line))
+        await asyncio.to_thread(_append_line)
     except Exception as e:
         log.warning("write_memory failed for %s: %s", expert_name, e)
 
@@ -277,6 +284,9 @@ async def retrieve_relevant_memories(
         scored.append((score, mem))
 
     scored.sort(key=lambda x: x[0], reverse=True)
+    # If all scores are zero, fall back to most-recent entries
+    if all(s == 0.0 for s, _ in scored):
+        return memories[-top_k:]
     return [m for _, m in scored[:top_k]]
 
 
