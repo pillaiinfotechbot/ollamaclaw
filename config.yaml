@@ -1,0 +1,77 @@
+server:
+  host: 0.0.0.0
+  port: 8000
+  cors_origins:
+    - "*"
+
+providers:
+  primary:
+    name: openrouter
+    base_url: https://openrouter.ai/api/v1
+    key_env: PRIMARY_PROVIDER_API_KEY
+  fallback:
+    name: ollama_cloud
+    base_url: https://api.ollama.com/v1
+    key_env: FALLBACK_PROVIDER_API_KEY
+
+llm:
+  fallback_enabled: true
+  request_timeout_seconds: 60
+  max_retries: 3
+
+model_categories:
+  orchestrator:
+    tier: primary
+    active: deepseek/deepseek-r1
+    fallback:
+      - meta-llama/llama-3.3-70b-instruct
+      - google/gemma-3-27b-it:free
+  agent:
+    tier: fallback
+    active: llama3.3
+    fallback:
+      - gemma3:27b
+      - llama3.1:8b
+  coding:
+    tier: primary
+    active: qwen/qwen-2.5-coder-32b-instruct
+    fallback:
+      - meta-llama/llama-3.3-70b-instruct
+  fast:
+    tier: fallback
+    active: gemma3:9b
+    fallback:
+      - llama3.2:3b
+
+engine:
+  worker_concurrency: 10
+  node_timeout_seconds: 120
+  node_max_retries: 2
+  watchdog_interval_seconds: 5
+  heartbeat_ttl_seconds: 15
+
+meta_agent:
+  enabled: true
+  schedule_hours: 6
+  expert_score_threshold: 0.6
+  tool_fail_rate_threshold: 0.2
+
+workflow_generator:
+  wwwh_enabled: true
+  wwwh_min_confidence: 0.7
+
+experts:
+  auto_create_threshold: 0.4
+  memory_top_k: 3
+
+tools:
+  sandbox_timeout_seconds: 10
+  quarantine_on_fail: true
+
+logging:
+  level: INFO
+  failed_tasks_file: /data/logs/failed_tasks.jsonl
+
+packs:
+  registry_url: https://raw.githubusercontent.com/ollamaclaw/packs/main/registry.json
+  installed_file: /data/installed_packs.json

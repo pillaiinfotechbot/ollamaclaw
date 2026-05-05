@@ -1,0 +1,160 @@
+"""
+OllamaClaw FastAPI application entry point.
+"""
+import asyncio
+import json
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.config import get, load_config, watch_config
+from app.db import init_db
+
+log = logging.getLogger("ollamaclaw")
+
+# Module-level redis client — set during startup, used by health route
+redis_client = None
+
+
+def _write_default_model_registry(path: Path) -> None:
+    """
+    Write default model_registry.json to /data/models/model_registry.json.
+    Structure mirrors config model_categories + providers.
+    """
+    from app.config import get_config
+    cfg = get_config()
+
+    registry = {
+        "providers": cfg.get("providers", {}),
+        "categories": cfg.get("model_categories", {}),
+        "available_primary_models": [],
+        "available_fallback_models": [],
+        "last_benchmarked": None,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(registry, f, indent=2)
+    log.info("Wrote default model_registry.json")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global redis_client
+
+    # 1. Load config
+    load_config()
+
+    # 2. Configure logging level from config
+    log_level = get("logging.level", "INFO")
+    logging.basicConfig(
+        level=getattr(logging, log_level, logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s — %(message)s",
+    )
+
+    # 3. Create /data subdirs
+    data_dir = Path(os.getenv("DATA_DIR", "./data"))
+    for subdir in ("experts", "tools", "models", "logs"):
+        (data_dir / subdir).mkdir(parents=True, exist_ok=True)
+
+    # 4. Init DB (creates tables, enables WAL)
+    await init_db()
+    log.info("Database initialised")
+
+    # 5. Ping Redis
+    try:
+        import redis.asyncio as aioredis
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
+        redis_client = aioredis.from_url(redis_url, decode_responses=True)
+        await redis_client.ping()
+        log.info("Redis connected")
+    except Exception as exc:
+        log.warning("Redis not available: %s", exc)
+
+    # 6. Write default model_registry.json if missing
+    registry_path = data_dir / "models" / "model_registry.json"
+    if not registry_path.exists():
+        _write_default_model_registry(registry_path)
+
+    # 7. Start config hot-reload watcher
+    watcher_task = asyncio.create_task(watch_config(), name="config-watcher")
+
+    log.info("OllamaClaw ready")
+
+    yield
+
+    # SHUTDOWN — cancel background tasks
+    watcher_task.cancel()
+    try:
+        await watcher_task
+    except asyncio.CancelledError:
+        pass
+
+    if redis_client is not None:
+        await redis_client.aclose()
+
+
+app = FastAPI(
+    title="OllamaClaw",
+    description="Headless agentic workflow automation engine with LLM intelligence",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+# CORS middleware using config cors_origins
+cors_origins = get("server.cors_origins", ["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Include routers
+from app.routes.health import router as health_router  # noqa: E402
+app.include_router(health_router, prefix="", tags=["System"])
+
+try:
+    from app.routes.workflows import router as workflows_router
+    app.include_router(workflows_router, prefix="/workflows", tags=["Workflows"])
+except ImportError:
+    pass
+
+try:
+    from app.routes.experts import router as experts_router
+    app.include_router(experts_router, prefix="/experts", tags=["Experts"])
+except ImportError:
+    pass
+
+try:
+    from app.routes.tools import router as tools_router
+    app.include_router(tools_router, prefix="/tools", tags=["Tools"])
+except ImportError:
+    pass
+
+try:
+    from app.routes.models import router as models_router
+    app.include_router(models_router, prefix="/models", tags=["Models"])
+except ImportError:
+    pass
+
+try:
+    from app.routes.generate import router as generate_router
+    app.include_router(generate_router, prefix="/generate", tags=["Generate"])
+except ImportError:
+    pass
+
+
+# Global exception handler
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    log.exception("Unhandled exception on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "type": str(type(exc).__name__)},
+    )
