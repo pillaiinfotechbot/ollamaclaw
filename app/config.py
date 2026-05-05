@@ -81,13 +81,12 @@ def get(key_path: str, default: Any = None) -> Any:
     get('model_categories.agent.active') -> 'llama3.3'
     """
     with _lock:
-        node = _config
-    for part in key_path.split("."):
-        if not isinstance(node, dict):
+        node = dict(_config)  # shallow copy under lock
+    # traverse on the copy (safe — no mutation)
+    for key in key_path.split("."):
+        if not isinstance(node, dict) or key not in node:
             return default
-        node = node.get(part, default)
-        if node is default:
-            return default
+        node = node[key]
     return node
 
 

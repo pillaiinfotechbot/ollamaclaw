@@ -61,8 +61,8 @@ async def health(session: AsyncSession = Depends(get_session)):
 
     # Redis check
     try:
-        from app.main import redis_client  # imported lazily to avoid circular refs
-        await redis_client.ping()
+        from app import state
+        await state.redis_client.ping()
     except Exception:
         redis_status = "error"
 

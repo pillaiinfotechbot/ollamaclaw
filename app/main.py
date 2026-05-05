@@ -14,11 +14,9 @@ from fastapi.responses import JSONResponse
 
 from app.config import get, load_config, watch_config
 from app.db import init_db
+from app import state
 
 log = logging.getLogger("ollamaclaw")
-
-# Module-level redis client — set during startup, used by health route
-redis_client = None
 
 
 def _write_default_model_registry(path: Path) -> None:
@@ -44,8 +42,6 @@ def _write_default_model_registry(path: Path) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global redis_client
-
     # 1. Load config
     load_config()
 
@@ -69,8 +65,8 @@ async def lifespan(app: FastAPI):
     try:
         import redis.asyncio as aioredis
         redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-        redis_client = aioredis.from_url(redis_url, decode_responses=True)
-        await redis_client.ping()
+        state.redis_client = aioredis.from_url(redis_url, decode_responses=True)
+        await state.redis_client.ping()
         log.info("Redis connected")
     except Exception as exc:
         log.warning("Redis not available: %s", exc)
@@ -94,8 +90,8 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-    if redis_client is not None:
-        await redis_client.aclose()
+    if state.redis_client is not None:
+        await state.redis_client.aclose()
 
 
 app = FastAPI(

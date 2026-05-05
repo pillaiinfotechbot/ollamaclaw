@@ -14,8 +14,6 @@ from app.db import ApiKey, get_session
 
 PREFIX = "olc_"
 
-_bearer_scheme = HTTPBearer(auto_error=False)
-
 
 async def generate_api_key(name: str, session: AsyncSession) -> str:
     """
