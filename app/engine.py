@@ -173,6 +173,17 @@ async def _run_dag(
 
                 next_nodes = successors.get(node_id, [])
 
+                # If output contains _branch, filter edges to only follow matching branch
+                if output.get("_branch") and len(next_nodes) > 1:
+                    branch_label = output["_branch"]
+                    filtered = []
+                    for edge in edges:
+                        if edge.get("from") == node_id and edge.get("condition") == branch_label:
+                            filtered.append(edge["to"])
+                    if filtered:
+                        next_nodes = filtered
+                    # else: no matching condition edges, fall through to all successors
+
                 if len(next_nodes) > 1:
                     await asyncio.gather(*[run_node(nid, output) for nid in next_nodes])
                 elif len(next_nodes) == 1:

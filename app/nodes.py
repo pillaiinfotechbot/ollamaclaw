@@ -330,16 +330,226 @@ class ToolNode(BaseNode):
         return output
 
 
+# --- decision node ------------------------------------------------------------
+
+class DecisionNode(BaseNode):
+    """
+    LLM-powered routing node — evaluates condition and routes to one branch.
+    config:
+      prompt: str — Jinja2 template. The LLM response must be one of the branch labels.
+      branches: dict — {label: next_node_id} mapping
+      model_category: str — default "fast"
+    output: input_data merged with {"_branch": chosen_label}
+    Note: The engine uses _branch to determine which edge to follow.
+    """
+    node_type = "decision"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+
+        prompt_template = self.config.get("prompt", "Choose one: {{options}}")
+        branches = self.config.get("branches", {})
+        category = self.config.get("model_category", "fast")
+
+        if not branches:
+            await self._emit("NodeCompleted", {"output": input_data})
+            return {**input_data, "_branch": None}
+
+        # Build prompt with branch options listed
+        options_str = ", ".join(branches.keys())
+        render_data = {**input_data, "options": options_str, "branches": list(branches.keys())}
+        prompt = self._render_template(prompt_template, render_data)
+        full_prompt = f"{prompt}\n\nRespond with ONLY one of these exact labels: {options_str}"
+
+        try:
+            response = await llm.complete(full_prompt, category=category, temperature=0.0)
+            # Find which branch label appears in the response
+            chosen = None
+            response_lower = response.strip().lower()
+            for label in branches:
+                if label.lower() in response_lower:
+                    chosen = label
+                    break
+            if chosen is None:
+                # Default to first branch
+                chosen = list(branches.keys())[0]
+                log.warning("DecisionNode: LLM response '%s' matched no branch, defaulting to '%s'", response[:50], chosen)
+        except Exception as e:
+            await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
+            raise
+
+        output = {**input_data, "_branch": chosen}
+        await self._emit("NodeCompleted", {"output": {"branch": chosen}})
+        return output
+
+
+# --- parallel node ------------------------------------------------------------
+
+class ParallelNode(BaseNode):
+    """
+    Fan-out node — signals the engine to execute multiple branches in parallel.
+    config:
+      targets: list[str] — node IDs to execute in parallel (used by engine for routing)
+    output: input_data unchanged (the engine handles the parallel dispatch)
+    Note: actual parallel execution is handled by _run_dag via asyncio.gather.
+    This node simply passes data through and marks the fan-out point.
+    """
+    node_type = "parallel"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type, "targets": self.config.get("targets", [])})
+        await self._emit("NodeCompleted", {"output": {"fanout": len(self.config.get("targets", []))}})
+        return input_data
+
+
+# --- merge node ---------------------------------------------------------------
+
+class MergeNode(BaseNode):
+    """
+    Fan-in node — waits for all parallel branches to complete, merges results.
+    config:
+      wait_for: list[str] — node IDs to wait for (used by engine)
+      merge_strategy: str — "dict_merge" (default) or "list"
+    output: merged dict of all branch outputs, or list of outputs
+    Note: actual waiting is handled by _run_dag. This node receives the merged
+    input from all completed branches.
+    """
+    node_type = "merge"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+        # input_data arrives already merged by the engine
+        strategy = self.config.get("merge_strategy", "dict_merge")
+        if strategy == "list":
+            output = {"merged": list(input_data.values())}
+        else:
+            output = input_data  # already a merged dict
+        await self._emit("NodeCompleted", {"output": {"keys": list(output.keys())[:5]}})
+        return output
+
+
+# --- human node ---------------------------------------------------------------
+
+class HumanNode(BaseNode):
+    """
+    Human-in-the-loop node — pauses execution and waits for a human response.
+    config:
+      prompt: str — message shown to human (Jinja2 template)
+      timeout_seconds: int — how long to wait (default: 3600 = 1 hour). 0 = wait forever.
+    output: input_data merged with {"human_response": <the response payload>}
+    Mechanism: publishes HumanInputRequired event, then polls Redis for HumanResponse event.
+    """
+    node_type = "human"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+
+        prompt_template = self.config.get("prompt", "Please provide input to continue.")
+        timeout_secs = int(self.config.get("timeout_seconds", 3600))
+        prompt = self._render_template(prompt_template, input_data)
+
+        # Signal that human input is needed
+        await self._emit("HumanInputRequired", {
+            "prompt": prompt,
+            "node_id": self.node_id,
+            "run_id": self.run_id,
+            "hint": f"POST /runs/{self.run_id}/nodes/{self.node_id}/respond with your response",
+        })
+
+        # Poll Redis for HumanResponse event directed at this node
+        from app import state
+        human_response = None
+        poll_interval = 2  # seconds
+        elapsed = 0
+
+        while timeout_secs == 0 or elapsed < timeout_secs:
+            try:
+                if state.redis_client:
+                    stream_key = f"events:{self.run_id}"
+                    results = await state.redis_client.xread({stream_key: "0"}, count=100)
+                    if results:
+                        for _, messages in results:
+                            for _, fields in messages:
+                                data_str = fields.get(b"data", fields.get("data", "{}"))
+                                if isinstance(data_str, bytes):
+                                    data_str = data_str.decode()
+                                import json as _json
+                                event_data = _json.loads(data_str)
+                                if (event_data.get("event_type") == "HumanResponse"
+                                        and event_data.get("node_id") == self.node_id):
+                                    human_response = event_data.get("payload", {}).get("response", {})
+                                    break
+                        if human_response is not None:
+                            break
+            except Exception:
+                pass
+
+            await asyncio.sleep(poll_interval)
+            elapsed += poll_interval
+
+        if human_response is None:
+            # Timeout — continue with empty response
+            log.warning("HumanNode %s timed out after %ds", self.node_id, timeout_secs)
+            human_response = {"timed_out": True}
+
+        output = {**input_data, "human_response": human_response}
+        await self._emit("NodeCompleted", {"output": {"has_response": human_response is not None}})
+        return output
+
+
+# --- trigger.schedule node ----------------------------------------------------
+
+class TriggerScheduleNode(BaseNode):
+    """
+    Schedule trigger node — placeholder for APScheduler-triggered runs.
+    When executed directly (e.g. in tests), behaves like TriggerApiNode.
+    config:
+      cron: str — cron expression (handled by scheduler, not by this node at runtime)
+    output: input_data unchanged
+    """
+    node_type = "trigger.schedule"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+        await self._emit("NodeCompleted", {"output": input_data})
+        return input_data
+
+
+# --- trigger.event node -------------------------------------------------------
+
+class TriggerEventNode(BaseNode):
+    """
+    Event trigger node — placeholder for Redis-event-triggered runs.
+    When executed directly, behaves like TriggerApiNode.
+    config:
+      event_type: str — the event type that triggers this workflow
+      filter: dict — optional key/value filter on event payload
+    output: input_data unchanged
+    """
+    node_type = "trigger.event"
+
+    async def execute(self, input_data: dict) -> dict:
+        await self._emit("NodeStarted", {"node_type": self.node_type})
+        await self._emit("NodeCompleted", {"output": input_data})
+        return input_data
+
+
 # --- Node registry ------------------------------------------------------------
 
 NODE_REGISTRY: dict[str, type[BaseNode]] = {
     "trigger.api": TriggerApiNode,
+    "trigger.schedule": TriggerScheduleNode,
+    "trigger.event": TriggerEventNode,
     "llm": LLMNode,
     "http": HTTPNode,
     "transform": TransformNode,
     "output": OutputNode,
     "agent": AgentNode,
     "tool": ToolNode,
+    "decision": DecisionNode,
+    "parallel": ParallelNode,
+    "merge": MergeNode,
+    "human": HumanNode,
 }
 
 
