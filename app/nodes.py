@@ -9,7 +9,6 @@ from abc import ABC, abstractmethod
 from typing import Any
 import httpx
 from jinja2 import Environment, BaseLoader
-from app import llm
 from app.events import publish, Event
 
 log = logging.getLogger("ollamaclaw.nodes")
@@ -97,26 +96,18 @@ class LLMNode(BaseNode):
         prompt = self._render_template(prompt_template, input_data)
 
         try:
-            if should_stream:
-                full_text = ""
-                async for chunk in llm.stream_complete(
-                    prompt,
-                    category=category,
-                    system_prompt=system_prompt,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                ):
-                    full_text += chunk
-                    await self._emit("TokenStream", {"token": chunk, "node_type": self.node_type})
-                result_text = full_text
-            else:
-                result_text = await llm.complete(
-                    prompt,
-                    category=category,
-                    system_prompt=system_prompt,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                )
+            from app import bus
+            event_type = "LLMStreamRequested" if should_stream else "LLMCompletionRequested"
+            result = await bus.request(event_type, {
+                "prompt": prompt,
+                "category": category,
+                "system_prompt": system_prompt,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "run_id": self.run_id,
+                "node_id": self.node_id,
+            })
+            result_text = result["text"]
         except Exception as e:
             await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
             raise
@@ -363,7 +354,13 @@ class DecisionNode(BaseNode):
         full_prompt = f"{prompt}\n\nRespond with ONLY one of these exact labels: {options_str}"
 
         try:
-            response = await llm.complete(full_prompt, category=category, temperature=0.0)
+            from app import bus
+            response_payload = await bus.request("LLMCompletionRequested", {
+                "prompt": full_prompt,
+                "category": category,
+                "temperature": 0.0,
+            })
+            response = response_payload["text"]
             # Find which branch label appears in the response
             chosen = None
             response_lower = response.strip().lower()

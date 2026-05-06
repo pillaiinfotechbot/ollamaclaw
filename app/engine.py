@@ -519,7 +519,6 @@ async def _meta_upgrade_experts() -> None:
                          profile.name, score, threshold)
 
                 # Ask LLM to improve the system prompt
-                from app import llm as llm_module
                 prompt = f"""This expert agent has a success rate of {score:.0%}.
 Current system prompt:
 {profile.system_prompt}
@@ -530,10 +529,13 @@ Recent failure summaries:
 Rewrite the system_prompt to be more effective. Keep it concise (3-5 sentences).
 Return ONLY the improved system_prompt text, no YAML, no labels, no markdown.
 """
-                new_system_prompt = await llm_module.complete(
-                    prompt, category="orchestrator", temperature=0.3
-                )
-                new_system_prompt = new_system_prompt.strip()
+                from app import bus
+                reply = await bus.request("LLMCompletionRequested", {
+                    "prompt": prompt,
+                    "category": "orchestrator",
+                    "temperature": 0.3,
+                })
+                new_system_prompt = reply["text"].strip()
 
                 if not new_system_prompt or len(new_system_prompt) < 20:
                     log.warning("Meta-agent: LLM returned too-short prompt for %s, skipping", profile.name)
@@ -639,8 +641,6 @@ class WorkflowGenerator:
         Generate a workflow DAG JSON from a natural language goal.
         Returns a dict with: name, description, trigger, nodes, edges.
         """
-        from app import llm as llm_module
-
         context_str = ""
         if wwwh_context:
             context_str = f"""
@@ -680,7 +680,13 @@ Rules:
 - Keep it minimal: 3-6 nodes for simple goals, up to 10 for complex ones
 """
 
-        result = await llm_module.complete(prompt, category="orchestrator", temperature=0.2)
+        from app import bus
+        result_payload = await bus.request("LLMCompletionRequested", {
+            "prompt": prompt,
+            "category": "orchestrator",
+            "temperature": 0.2,
+        })
+        result = result_payload["text"]
 
         # Strip markdown fences if present
         result = result.strip()
@@ -718,8 +724,6 @@ Rules:
         Returns {who, why, what, how} dict.
         This is LLM-driven (not interactive) — the LLM infers context from the goal.
         """
-        from app import llm as llm_module
-
         prompt = f"""For this automation goal, infer the context:
 Goal: {goal}
 
@@ -732,7 +736,13 @@ Return JSON with exactly these 4 keys:
 }}
 Return ONLY the JSON, no markdown.
 """
-        result = await llm_module.complete(prompt, category="fast", temperature=0.0)
+        from app import bus
+        result_payload = await bus.request("LLMCompletionRequested", {
+            "prompt": prompt,
+            "category": "fast",
+            "temperature": 0.0,
+        })
+        result = result_payload["text"]
         result = result.strip()
         if result.startswith("```"):
             lines = result.split("\n")

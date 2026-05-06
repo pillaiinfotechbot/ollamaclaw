@@ -114,6 +114,11 @@ async def lifespan(app: FastAPI):
     # 7. Start config hot-reload watcher
     watcher_task = asyncio.create_task(watch_config(), name="config-watcher")
 
+    # 7b. Register bus handlers
+    from app.llm import register_handlers as llm_register
+    llm_register()
+    log.info("LLM bus handlers registered")
+
     # 8. Preload engine module and start background loops
     watchdog_task = None
     heartbeat_task = None

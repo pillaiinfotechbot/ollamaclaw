@@ -346,3 +346,64 @@ async def refresh_model_registry() -> dict:
         pass
 
     return registry
+
+
+# ─── Bus handlers ─────────────────────────────────────────────────────────────
+
+def register_handlers() -> None:
+    """Register all LLM bus event handlers. Called once at startup."""
+    from app import bus as _bus
+
+    async def handle_completion(event_type: str, payload: dict) -> None:
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            result = await complete(
+                payload["prompt"],
+                category=payload.get("category", "agent"),
+                system_prompt=payload.get("system_prompt", "You are a helpful assistant."),
+                temperature=float(payload.get("temperature", 0.7)),
+                max_tokens=int(payload.get("max_tokens", 2048)),
+            )
+            _bus.reply(request_id, {"text": result})
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_stream(event_type: str, payload: dict) -> None:
+        """
+        Streaming completion: collects all chunks and replies with full text.
+        Token chunks are emitted as LLMTokenChunk events to the run's Redis stream.
+        """
+        request_id = payload.get("request_id")
+        run_id = payload.get("run_id")
+        node_id = payload.get("node_id")
+        if not request_id:
+            return
+        try:
+            full_text = ""
+            async for chunk in stream_complete(
+                payload["prompt"],
+                category=payload.get("category", "agent"),
+                system_prompt=payload.get("system_prompt", "You are a helpful assistant."),
+                temperature=float(payload.get("temperature", 0.7)),
+                max_tokens=int(payload.get("max_tokens", 2048)),
+            ):
+                full_text += chunk
+                # Emit token to Redis SSE stream if run context provided
+                if run_id:
+                    from app.events import publish, Event
+                    await publish(Event(
+                        event_type="TokenStream",
+                        run_id=run_id,
+                        node_id=node_id,
+                        source="llm",
+                        payload={"token": chunk},
+                    ))
+            _bus.reply(request_id, {"text": full_text})
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    _bus.on("LLMCompletionRequested", handle_completion)
+    _bus.on("LLMStreamRequested", handle_stream)
+    _bus.registered("llm")
