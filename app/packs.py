@@ -1,6 +1,6 @@
 """
 Domain pack manager — fetch registry, install/update/remove packs.
-Packs are downloaded from github.com/ollamaclaw/packs and extracted into /data.
+Packs are downloaded from github.com/pillaiinfotechbot/ollamaclaw-packs and extracted into /data.
 """
 import httpx
 import json
@@ -15,7 +15,7 @@ from app.config import get
 
 console = Console()
 
-REGISTRY_URL = "https://raw.githubusercontent.com/ollamaclaw/packs/main/registry.json"
+REGISTRY_URL = "https://raw.githubusercontent.com/pillaiinfotechbot/ollamaclaw-packs/main/registry.json"
 
 
 def _data_dir() -> Path:
@@ -100,7 +100,7 @@ def install_pack(pack_id: str, registry: Optional[dict] = None, force: bool = Fa
     # Download the pack zip
     pack_url = pack_info.get("url")
     if not pack_url:
-        owner_repo = "ollamaclaw/packs"
+        owner_repo = "pillaiinfotechbot/ollamaclaw-packs"
         pack_url = f"https://github.com/{owner_repo}/raw/main/{pack_id}/pack.zip"
 
     console.print(f"  Downloading [cyan]{pack_id}[/cyan] v{pack_info.get('version', 'latest')}...")

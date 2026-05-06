@@ -44,7 +44,7 @@ model_categories:
     tier: primary
 packs:
   installed_file: /data/installed_packs.json
-  registry_url: https://raw.githubusercontent.com/ollamaclaw/packs/main/registry.json
+  registry_url: https://raw.githubusercontent.com/pillaiinfotechbot/ollamaclaw-packs/main/registry.json
 providers:
   fallback:
     base_url: https://api.ollama.com/v1
