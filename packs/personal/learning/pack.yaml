@@ -1,0 +1,5 @@
+name: personal/learning
+version: 1.0.0
+display_name: Learning Assistant
+description: Study plans, research summarisation, concept explanation, language learning
+tags: [personal, learning, study, research]

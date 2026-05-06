@@ -1,0 +1,14 @@
+{
+  "name": "Create Standard Operating Procedure",
+  "description": "Generate a complete SOP document from a process description",
+  "trigger": {"type": "api", "config": {}},
+  "nodes": [
+    {"id": "n1", "type": "trigger.api", "config": {}, "label": "Receive Process Description"},
+    {"id": "n2", "type": "agent", "config": {"expert_name": "sop_writer", "task_description": "Create a complete SOP for this process: {{input}}"}, "label": "Write SOP"},
+    {"id": "n3", "type": "output", "config": {"output_key": "sop_document"}, "label": "Save SOP"}
+  ],
+  "edges": [
+    {"from": "n1", "to": "n2"},
+    {"from": "n2", "to": "n3"}
+  ]
+}

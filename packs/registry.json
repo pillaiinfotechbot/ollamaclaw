@@ -1,0 +1,117 @@
+{
+  "version": "2026-05-05",
+  "packs": {
+    "business/sales": {
+      "version": "1.0.0",
+      "display_name": "Sales Assistant",
+      "description": "Lead qualification, pipeline management, proposal writing, CRM workflows",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/sales/pack.zip",
+      "tags": ["business", "sales", "crm", "leads", "proposals"]
+    },
+    "business/marketing": {
+      "version": "1.0.0",
+      "display_name": "Marketing Assistant",
+      "description": "Campaign planning, content calendar, copywriting, analytics reporting",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/marketing/pack.zip",
+      "tags": ["business", "marketing", "content", "campaigns"]
+    },
+    "business/operations": {
+      "version": "1.0.0",
+      "display_name": "Operations Assistant",
+      "description": "SOP creation, process optimisation, vendor management, reporting",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/operations/pack.zip",
+      "tags": ["business", "operations", "sop", "process"]
+    },
+    "business/accounting": {
+      "version": "1.0.0",
+      "display_name": "Accounting Assistant",
+      "description": "Invoice processing, expense categorisation, reconciliation, financial summaries",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/accounting/pack.zip",
+      "tags": ["business", "accounting", "finance", "invoices"]
+    },
+    "business/hr": {
+      "version": "1.0.0",
+      "display_name": "HR Assistant",
+      "description": "Job descriptions, interview prep, onboarding flows, employee communications",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/hr/pack.zip",
+      "tags": ["business", "hr", "hiring", "onboarding"]
+    },
+    "business/it": {
+      "version": "1.0.0",
+      "display_name": "IT Assistant",
+      "description": "Ticket triage, documentation, runbook creation, monitoring alert summaries",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/it/pack.zip",
+      "tags": ["business", "it", "tickets", "documentation"]
+    },
+    "business/lead_generation": {
+      "version": "1.0.0",
+      "display_name": "Lead Generation Assistant",
+      "description": "Prospect research, lead scoring, outreach sequencing, pipeline building",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/lead_generation/pack.zip",
+      "tags": ["business", "leads", "prospecting", "outreach"]
+    },
+    "business/logistics": {
+      "version": "1.0.0",
+      "display_name": "Logistics Assistant",
+      "description": "Shipment tracking, inventory management, supplier communications, route optimisation",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/logistics/pack.zip",
+      "tags": ["business", "logistics", "inventory", "shipping"]
+    },
+    "business/customer_support": {
+      "version": "1.0.0",
+      "display_name": "Customer Support Assistant",
+      "description": "Ticket routing, response drafting, escalation workflows, FAQ management",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/customer_support/pack.zip",
+      "tags": ["business", "support", "tickets", "customer"]
+    },
+    "business/strategy": {
+      "version": "1.0.0",
+      "display_name": "Strategy Assistant",
+      "description": "Competitive research, market analysis, OKR tracking, executive summaries",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/business/strategy/pack.zip",
+      "tags": ["business", "strategy", "analysis", "okr"]
+    },
+    "personal/productivity": {
+      "version": "1.0.0",
+      "display_name": "Productivity Assistant",
+      "description": "Task management, calendar planning, focus sessions, deadline tracking",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/personal/productivity/pack.zip",
+      "tags": ["personal", "productivity", "tasks", "planning"]
+    },
+    "personal/finance": {
+      "version": "1.0.0",
+      "display_name": "Personal Finance Assistant",
+      "description": "Budgeting, expense tracking, investment research, savings planning",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/personal/finance/pack.zip",
+      "tags": ["personal", "finance", "budget", "investing"]
+    },
+    "personal/health": {
+      "version": "1.0.0",
+      "display_name": "Health & Fitness Assistant",
+      "description": "Habit tracking, nutrition planning, workout routines, wellness goals",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/personal/health/pack.zip",
+      "tags": ["personal", "health", "fitness", "habits"]
+    },
+    "personal/learning": {
+      "version": "1.0.0",
+      "display_name": "Learning Assistant",
+      "description": "Study plans, research summarisation, concept explanation, language learning",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/personal/learning/pack.zip",
+      "tags": ["personal", "learning", "study", "research"]
+    },
+    "personal/creative": {
+      "version": "1.0.0",
+      "display_name": "Creative Assistant",
+      "description": "Writing assistance, brainstorming, content creation, idea development",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/personal/creative/pack.zip",
+      "tags": ["personal", "creative", "writing", "brainstorming"]
+    },
+    "personal/travel": {
+      "version": "1.0.0",
+      "display_name": "Travel Assistant",
+      "description": "Trip planning, itineraries, booking research, packing lists, local tips",
+      "url": "https://github.com/ollamaclaw/packs/raw/main/personal/travel/pack.zip",
+      "tags": ["personal", "travel", "itinerary", "planning"]
+    }
+  }
+}

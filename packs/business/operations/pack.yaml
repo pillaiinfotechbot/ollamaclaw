@@ -1,0 +1,5 @@
+name: business/operations
+version: 1.0.0
+display_name: Operations Assistant
+description: SOP creation, process optimisation, vendor management, reporting
+tags: [business, operations, sop, process]

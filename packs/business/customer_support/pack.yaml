@@ -1,0 +1,5 @@
+name: business/customer_support
+version: 1.0.0
+display_name: Customer Support Assistant
+description: Ticket routing, response drafting, escalation workflows, FAQ management
+tags: [business, support, tickets, customer]

@@ -1,0 +1,5 @@
+name: business/strategy
+version: 1.0.0
+display_name: Strategy Assistant
+description: Competitive research, market analysis, OKR tracking, executive summaries
+tags: [business, strategy, analysis, okr]

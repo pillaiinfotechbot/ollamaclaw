@@ -1,0 +1,5 @@
+name: personal/health
+version: 1.0.0
+display_name: Health & Fitness Assistant
+description: Habit tracking, nutrition planning, workout routines, wellness goals
+tags: [personal, health, fitness, habits]

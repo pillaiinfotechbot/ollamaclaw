@@ -1,0 +1,5 @@
+name: business/marketing
+version: 1.0.0
+display_name: Marketing Assistant
+description: Campaign planning, content calendar, copywriting, analytics reporting
+tags: [business, marketing, content, campaigns]

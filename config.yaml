@@ -1,0 +1,67 @@
+engine:
+  heartbeat_ttl_seconds: 15
+  node_max_retries: 2
+  node_timeout_seconds: 120
+  watchdog_interval_seconds: 5
+  worker_concurrency: 10
+experts:
+  auto_create_threshold: 0.4
+  memory_top_k: 3
+llm:
+  fallback_enabled: true
+  max_retries: 3
+  request_timeout_seconds: 60
+logging:
+  failed_tasks_file: /data/logs/failed_tasks.jsonl
+  level: INFO
+meta_agent:
+  enabled: true
+  expert_score_threshold: 0.6
+  schedule_hours: 6
+  tool_fail_rate_threshold: 0.2
+model_categories:
+  agent:
+    active: llama3.3
+    fallback:
+    - gemma3:27b
+    - llama3.1:8b
+    tier: fallback
+  coding:
+    active: qwen/qwen-2.5-coder-32b-instruct
+    fallback:
+    - meta-llama/llama-3.3-70b-instruct
+    tier: primary
+  fast:
+    active: gemma3:9b
+    fallback:
+    - llama3.2:3b
+    tier: fallback
+  orchestrator:
+    active: deepseek/deepseek-r1
+    fallback:
+    - meta-llama/llama-3.3-70b-instruct
+    - google/gemma-3-27b-it:free
+    tier: primary
+packs:
+  installed_file: /data/installed_packs.json
+  registry_url: https://raw.githubusercontent.com/pillaiinfotechbot/ollamaclaw-packs/main/registry.json
+providers:
+  fallback:
+    base_url: https://api.ollama.com/v1
+    key_env: FALLBACK_PROVIDER_API_KEY
+    name: ollama_cloud
+  primary:
+    base_url: https://openrouter.ai/api/v1
+    key_env: PRIMARY_PROVIDER_API_KEY
+    name: openrouter
+server:
+  cors_origins:
+  - '*'
+  host: 0.0.0.0
+  port: 8000
+tools:
+  quarantine_on_fail: true
+  sandbox_timeout_seconds: 10
+workflow_generator:
+  wwwh_enabled: true
+  wwwh_min_confidence: 0.7

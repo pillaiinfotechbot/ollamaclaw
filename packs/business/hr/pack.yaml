@@ -1,0 +1,5 @@
+name: business/hr
+version: 1.0.0
+display_name: HR Assistant
+description: Job descriptions, interview prep, onboarding flows, employee communications
+tags: [business, hr, hiring, onboarding]

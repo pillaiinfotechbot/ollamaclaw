@@ -1,0 +1,5 @@
+name: business/lead_generation
+version: 1.0.0
+display_name: Lead Generation Assistant
+description: Prospect research, lead scoring, outreach sequencing, pipeline building
+tags: [business, leads, prospecting, outreach]
