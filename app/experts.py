@@ -360,3 +360,112 @@ async def run_expert_task(
         "expert": expert.name,
         "memories_used": len(memories),
     }
+
+
+# ─── Bus handlers ─────────────────────────────────────────────────────────────
+
+def register_handlers() -> None:
+    """Register all Experts bus event handlers. Called once at startup."""
+    from app import bus as _bus
+
+    async def handle_task(event_type: str, payload: dict) -> None:
+        """Handle ExpertTaskRequested — run a task using best-matching expert."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            result = await run_expert_task(
+                task_description=payload.get("task_description", ""),
+                input_data=payload.get("input_data", {}),
+                expert_name=payload.get("expert_name"),
+            )
+            _bus.reply(request_id, result)
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_select(event_type: str, payload: dict) -> None:
+        """Handle ExpertSelectRequested — find best expert for a task."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            expert, score = await select_expert(payload.get("task_description", ""))
+            _bus.reply(request_id, {
+                "expert_name": expert.name if expert else None,
+                "domain": expert.domain if expert else None,
+                "score": score,
+            })
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_profile_save(event_type: str, payload: dict) -> None:
+        """Handle ExpertProfileSaveRequested — create or update an expert profile."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            expert = await save_profile(payload.get("profile_data", {}))
+            _bus.reply(request_id, {
+                "name": expert.name,
+                "domain": expert.domain,
+                "model_category": expert.model_category,
+            })
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_memory_write(event_type: str, payload: dict) -> None:
+        """Handle ExpertMemoryWriteRequested — append a memory entry."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            entry = MemoryEntry(payload.get("entry", {}))
+            await write_memory(payload["expert_name"], entry)
+            _bus.reply(request_id, {"status": "written"})
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_memory_read(event_type: str, payload: dict) -> None:
+        """Handle ExpertMemoryReadRequested — retrieve relevant memories."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            memories = await retrieve_relevant_memories(
+                expert_name=payload["expert_name"],
+                task_description=payload.get("task_description", ""),
+                top_k=payload.get("top_k"),
+            )
+            _bus.reply(request_id, {
+                "memories": [m.to_dict() for m in memories],
+                "count": len(memories),
+            })
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_registry_reload(event_type: str, payload: dict) -> None:
+        """Handle ExpertRegistryReloadRequested — reload all profiles from disk."""
+        await load_registry()
+
+    async def handle_get_all(event_type: str, payload: dict) -> None:
+        """Handle ExpertGetAllRequested — return all profile summaries."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        profiles = get_all_profiles()
+        _bus.reply(request_id, {
+            "profiles": [
+                {"name": p.name, "domain": p.domain, "model_category": p.model_category,
+                 "system_prompt": p.system_prompt, "tool_affinity": p.tool_affinity}
+                for p in profiles
+            ]
+        })
+
+    _bus.on("ExpertTaskRequested", handle_task)
+    _bus.on("ExpertSelectRequested", handle_select)
+    _bus.on("ExpertProfileSaveRequested", handle_profile_save)
+    _bus.on("ExpertMemoryWriteRequested", handle_memory_write)
+    _bus.on("ExpertMemoryReadRequested", handle_memory_read)
+    _bus.on("ExpertRegistryReloadRequested", handle_registry_reload)
+    _bus.on("ExpertGetAllRequested", handle_get_all)
+    _bus.registered("experts")

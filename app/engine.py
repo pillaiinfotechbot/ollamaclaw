@@ -494,66 +494,70 @@ async def _meta_upgrade_experts() -> None:
     New YAML is validated before writing to disk.
     """
     threshold = get("meta_agent.expert_score_threshold", 0.6)
+    from app import bus
 
     try:
-        from app.experts import get_all_profiles, read_memories, save_profile
-        profiles = get_all_profiles()
+        # Get all profiles via bus (no direct import)
+        profiles_reply = await bus.request("ExpertGetAllRequested", {})
+        profiles = profiles_reply.get("profiles", [])
         if not profiles:
             return
 
-        for profile in profiles:
+        for profile_data in profiles:
             try:
-                memories = await read_memories(profile.name)
+                name = profile_data["name"]
+                # Read memories via bus
+                mem_reply = await bus.request("ExpertMemoryReadRequested", {
+                    "expert_name": name,
+                    "task_description": "",
+                    "top_k": 50,  # get all memories for scoring
+                })
+                memories = mem_reply.get("memories", [])
+
                 if len(memories) < 3:
-                    # Not enough data to evaluate
                     continue
 
-                # Calculate success rate
-                successes = sum(1 for m in memories if m.outcome == "success")
+                successes = sum(1 for m in memories if m.get("outcome") == "success")
                 score = successes / len(memories)
 
                 if score >= threshold:
                     continue
 
                 log.info("Meta-agent: expert '%s' score %.2f < %.2f, rewriting prompt",
-                         profile.name, score, threshold)
+                         name, score, threshold)
 
-                # Ask LLM to improve the system prompt
+                # Generate new prompt via LLM bus
+                failures = [m.get("solution", "")[:100] for m in memories[-5:]
+                           if m.get("outcome") != "success"]
                 prompt = f"""This expert agent has a success rate of {score:.0%}.
 Current system prompt:
-{profile.system_prompt}
+{profile_data['system_prompt']}
 
 Recent failure summaries:
-{chr(10).join(m.solution[:100] for m in memories[-5:] if m.outcome != 'success')}
+{chr(10).join(failures)}
 
 Rewrite the system_prompt to be more effective. Keep it concise (3-5 sentences).
 Return ONLY the improved system_prompt text, no YAML, no labels, no markdown.
 """
-                from app import bus
-                reply = await bus.request("LLMCompletionRequested", {
+                llm_reply = await bus.request("LLMCompletionRequested", {
                     "prompt": prompt,
                     "category": "orchestrator",
                     "temperature": 0.3,
                 })
-                new_system_prompt = reply["text"].strip()
+                new_system_prompt = llm_reply["text"].strip()
 
                 if not new_system_prompt or len(new_system_prompt) < 20:
-                    log.warning("Meta-agent: LLM returned too-short prompt for %s, skipping", profile.name)
+                    log.warning("Meta-agent: LLM returned too-short prompt for %s, skipping", name)
                     continue
 
-                # Save updated profile
-                updated_data = {
-                    "name": profile.name,
-                    "domain": profile.domain,
-                    "system_prompt": new_system_prompt,
-                    "tool_affinity": profile.tool_affinity,
-                    "model_category": profile.model_category,
-                }
-                await save_profile(updated_data)
-                log.info("Meta-agent: expert '%s' system_prompt upgraded", profile.name)
+                # Save updated profile via bus
+                updated = dict(profile_data)
+                updated["system_prompt"] = new_system_prompt
+                await bus.request("ExpertProfileSaveRequested", {"profile_data": updated})
+                log.info("Meta-agent: expert '%s' system_prompt upgraded", name)
 
             except Exception as e:
-                log.warning("Meta-agent: failed to upgrade expert '%s': %s", profile.name, e)
+                log.warning("Meta-agent: failed to upgrade expert '%s': %s", profile_data.get("name", "?"), e)
 
     except Exception as e:
         log.warning("Meta-agent: expert upgrade routine failed: %s", e)

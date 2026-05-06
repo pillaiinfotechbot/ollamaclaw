@@ -119,6 +119,10 @@ async def lifespan(app: FastAPI):
     llm_register()
     log.info("LLM bus handlers registered")
 
+    from app.experts import register_handlers as experts_register
+    experts_register()
+    log.info("Experts bus handlers registered")
+
     # 8. Preload engine module and start background loops
     watchdog_task = None
     heartbeat_task = None

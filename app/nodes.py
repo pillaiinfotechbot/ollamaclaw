@@ -263,17 +263,19 @@ class AgentNode(BaseNode):
         task_description = self._render_template(task_template, input_data)
 
         try:
-            from app.experts import run_expert_task
-            output = await run_expert_task(
-                task_description=task_description,
-                input_data=input_data,
-                expert_name=expert_name,
-            )
+            from app import bus
+            output = await bus.request("ExpertTaskRequested", {
+                "task_description": task_description,
+                "input_data": input_data,
+                "expert_name": expert_name,
+            })
         except Exception as e:
             await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
             raise
 
-        await self._emit("NodeCompleted", {"output": {"expert": output.get("expert"), "memories_used": output.get("memories_used")}})
+        await self._emit("NodeCompleted", {
+            "output": {"expert": output.get("expert"), "memories_used": output.get("memories_used")}
+        })
         return output
 
 
