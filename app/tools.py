@@ -241,10 +241,16 @@ async def sandbox_test(tool_entry: dict, test_input: dict = None) -> tuple[bool,
         entry["status"] = "active"
         add_tool_to_manifest(entry)
         log.info("Tool '%s' passed sandbox and promoted to active", tool_entry["name"])
+        from app.events import emit
+        await emit("ToolRegistered", entity_type="tool", entity_id=tool_entry["name"],
+                   payload={"name": tool_entry["name"], "description": tool_entry.get("description", "")})
     elif quarantine:
         q_path = _quarantine_dir() / f"{tool_entry['name']}.py"
         await asyncio.to_thread(lambda: q_path.write_text(f"# QUARANTINED: {output}\n\n{code}"))
         log.warning("Tool '%s' failed sandbox, quarantined", tool_entry["name"])
+        from app.events import emit
+        await emit("ToolQuarantined", entity_type="tool", entity_id=tool_entry["name"],
+                   payload={"name": tool_entry["name"], "reason": output[:200]})
 
     return passed, output
 

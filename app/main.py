@@ -19,6 +19,37 @@ from app import state
 log = logging.getLogger("ollamaclaw")
 
 
+async def system_event_listener() -> None:
+    """
+    Background task: listen to events:system and trigger in-memory reloads.
+    This makes state updates event-driven rather than file-watch-driven.
+    """
+    from app.events import subscribe_system
+    from app import experts as experts_module
+
+    _log = logging.getLogger("ollamaclaw.listener")
+
+    async for sse_line in subscribe_system("$"):
+        try:
+            if not sse_line.startswith("data: "):
+                continue
+            event = json.loads(sse_line[6:])
+            event_type = event.get("event_type", "")
+            entity_id = event.get("entity_id")
+
+            if event_type in ("ExpertCreated", "ExpertUpdated") and entity_id:
+                await experts_module.reload_profile(entity_id)
+                _log.debug("Event-driven reload: expert '%s'", entity_id)
+            elif event_type == "MetaAgentCycleCompleted":
+                await experts_module.load_registry()
+                _log.debug("Event-driven reload: all experts after meta-agent cycle")
+
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            _log.debug("system_event_listener error: %s", e)
+
+
 def _write_default_model_registry(path: Path) -> None:
     """
     Write default model_registry.json to /data/models/model_registry.json.
@@ -96,12 +127,15 @@ async def lifespan(app: FastAPI):
     except ImportError:
         pass
 
+    # 9. Start event-driven in-memory state listener
+    event_listener_task = asyncio.create_task(system_event_listener(), name="event-listener")
+
     log.info("OllamaClaw ready")
 
     yield
 
     # SHUTDOWN — cancel background tasks
-    for bg_task in (watchdog_task, heartbeat_task, meta_agent_task):
+    for bg_task in (watchdog_task, heartbeat_task, meta_agent_task, event_listener_task):
         if bg_task is not None:
             bg_task.cancel()
             try:
@@ -121,7 +155,19 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="OllamaClaw",
-    description="Headless agentic workflow automation engine with LLM intelligence",
+    description="""Headless agentic workflow automation engine with LLM intelligence.
+
+## Event-Driven Architecture
+
+OllamaClaw is fully event-driven. Every state change emits an event to a Redis Stream.
+Clients subscribe to event streams and update themselves — no polling required.
+
+**System events stream:** `GET /events/stream` — all state changes (experts, tools, models, config)
+
+**Run events stream:** `GET /runs/{run_id}/stream` — live workflow execution events
+
+All components self-update via event listeners. No component directly notifies another.
+""",
     version="0.1.0",
     lifespan=lifespan,
 )

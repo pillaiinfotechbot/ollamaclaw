@@ -452,9 +452,13 @@ async def meta_agent_loop() -> None:
     while True:
         try:
             log.info("Meta-agent: starting upgrade cycle")
+            from app.events import emit as _emit
+            await _emit("MetaAgentCycleStarted", source="meta_agent",
+                        payload={"cycle_hours": schedule_hours})
             await _meta_upgrade_models()
             await _meta_upgrade_experts()
             await _meta_upgrade_tools()
+            await _emit("MetaAgentCycleCompleted", source="meta_agent", payload={})
             log.info("Meta-agent: upgrade cycle complete")
         except asyncio.CancelledError:
             return

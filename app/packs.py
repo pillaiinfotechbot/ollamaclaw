@@ -181,6 +181,16 @@ def install_pack(pack_id: str, registry: Optional[dict] = None, force: bool = Fa
     })
     _save_installed(installed)
 
+    try:
+        import asyncio
+        from app.events import emit
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            asyncio.create_task(emit("PackInstalled", entity_type="pack", entity_id=pack_id,
+                                     payload={"pack": pack_id, "version": pack_info.get("version")}))
+    except Exception:
+        pass
+
     return True
 
 

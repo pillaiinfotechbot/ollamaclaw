@@ -12,7 +12,7 @@ import uuid
 
 from app.db import Workflow, WorkflowRun, NodeExecution, get_session
 from app.auth import require_auth, ApiKey
-from app.events import tail, publish, Event
+from app.events import tail, publish, Event, emit
 
 router = APIRouter()
 
@@ -111,6 +111,8 @@ async def create_workflow(
     session.add(wf)
     await session.commit()
     await session.refresh(wf)
+    await emit("WorkflowCreated", entity_type="workflow", entity_id=wf.id,
+               payload={"name": wf.name, "id": wf.id})
     return wf
 
 
@@ -151,6 +153,8 @@ async def update_workflow(
     wf.updated_at = datetime.now(timezone.utc)
     await session.commit()
     await session.refresh(wf)
+    await emit("WorkflowUpdated", entity_type="workflow", entity_id=wf.id,
+               payload={"name": wf.name, "version": wf.version})
     return wf
 
 
@@ -165,6 +169,8 @@ async def delete_workflow(
         raise HTTPException(status_code=404, detail="Workflow not found")
     await session.delete(wf)
     await session.commit()
+    await emit("WorkflowDeleted", entity_type="workflow", entity_id=workflow_id,
+               payload={"id": workflow_id})
     return {"status": "deleted", "id": workflow_id}
 
 
@@ -223,6 +229,8 @@ async def cancel_run(
     run.completed_at = datetime.now(timezone.utc)
     await session.commit()
     await publish(Event(event_type="WorkflowCancelled", run_id=run_id, source="api", payload={}))
+    await emit("RunCancelled", entity_type="run", entity_id=run_id,
+               payload={"workflow_id": workflow_id, "run_id": run_id})
     return {"status": "cancelled", "run_id": run_id}
 
 

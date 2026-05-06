@@ -5,6 +5,7 @@ from typing import Any, Optional
 
 from app.auth import require_auth, ApiKey
 from app import tools as tools_module
+from app.events import emit
 
 router = APIRouter(prefix="/tools", tags=["Tools"])
 
@@ -81,4 +82,5 @@ async def remove_tool(name: str, _: ApiKey = Depends(require_auth)):
     if len(manifest["tools"]) == original:
         raise HTTPException(status_code=404, detail=f"Tool '{name}' not found")
     tools_module.save_manifest(manifest)
+    await emit("ToolRemoved", entity_type="tool", entity_id=name, payload={"name": name})
     return {"status": "removed", "name": name}

@@ -336,4 +336,13 @@ async def refresh_model_registry() -> dict:
     registry["last_benchmarked"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     await asyncio.to_thread(_save_registry, registry)
+
+    try:
+        from app.events import emit
+        await emit("ModelRegistryRefreshed", entity_type="model",
+                   payload={"last_benchmarked": registry.get("last_benchmarked"),
+                            "active_models": {k: v.get("active") for k, v in registry.get("categories", {}).items()}})
+    except Exception:
+        pass
+
     return registry

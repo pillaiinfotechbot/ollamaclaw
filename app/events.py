@@ -19,6 +19,8 @@ class Event(BaseModel):
     event_type: str
     run_id: str | None = None
     node_id: str | None = None
+    entity_type: str | None = None   # e.g. "expert", "tool", "workflow", "model", "config"
+    entity_id: str | None = None     # e.g. expert name, tool name, workflow id
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     source: str = "system"
     payload: dict = Field(default_factory=dict)
@@ -97,3 +99,60 @@ async def tail(run_id: str, last_id: str = "0") -> AsyncGenerator[str, None]:
 async def publish_system(event_type: str, payload: dict = None) -> None:
     """Convenience: publish a system-level event (no run_id)."""
     await publish(Event(event_type=event_type, payload=payload or {}))
+
+
+async def subscribe_system(last_id: str = "$") -> AsyncGenerator[str, None]:
+    """
+    Async generator that tails the events:system Redis Stream.
+    Yields SSE-formatted strings.
+    Used by GET /events/stream endpoint.
+    Stops only on CancelledError or timeout (10 min max).
+    """
+    if state.redis_client is None:
+        yield f"data: {json.dumps({'event_type': 'Error', 'payload': {'message': 'Redis not connected'}})}\n\n"
+        return
+
+    current_id = last_id
+    deadline = asyncio.get_running_loop().time() + 600
+
+    try:
+        while asyncio.get_running_loop().time() < deadline:
+            try:
+                results = await state.redis_client.xread(
+                    {"events:system": current_id},
+                    count=20,
+                    block=2000,
+                )
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                await asyncio.sleep(1)
+                continue
+
+            if results:
+                for _, messages in results:
+                    for msg_id, fields in messages:
+                        current_id = msg_id
+                        data_str = fields.get(b"data", fields.get("data", "{}"))
+                        if isinstance(data_str, bytes):
+                            data_str = data_str.decode()
+                        yield f"data: {data_str}\n\n"
+    except asyncio.CancelledError:
+        return
+
+
+async def emit(
+    event_type: str,
+    entity_type: str = None,
+    entity_id: str = None,
+    payload: dict = None,
+    source: str = "system",
+) -> None:
+    """Emit a system-level event to events:system stream."""
+    await publish(Event(
+        event_type=event_type,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        source=source,
+        payload=payload or {},
+    ))

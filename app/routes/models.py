@@ -12,6 +12,7 @@ import asyncio
 from app.auth import require_auth, ApiKey
 from app import llm as llm_module
 from app.config import get, get_config, _load_yaml, _find_config_path, _lock, _config
+from app.events import emit
 import yaml
 import threading
 
@@ -91,6 +92,8 @@ async def update_model_category(
         cat["fallback"] = body.fallback
 
     llm_module._save_registry(registry)
+    await emit("ModelCategoryUpdated", entity_type="model", entity_id=category,
+               payload={"category": category, "active": cat.get("active"), "tier": cat.get("tier")})
     return {"status": "updated", "category": category, "config": cat}
 
 
@@ -151,5 +154,6 @@ async def update_system_config(
             yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
 
     await asyncio.to_thread(_read_and_patch)
-
+    await emit("ConfigUpdated", entity_type="config",
+               payload={"path": body.path, "value": body.value})
     return {"status": "updated", "path": body.path, "value": body.value}

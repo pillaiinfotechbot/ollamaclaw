@@ -94,8 +94,15 @@ async def save_profile(profile_data: dict) -> ExpertProfile:
     """Write a new or updated expert profile YAML to data/experts/."""
     name = profile_data["name"]
     path = EXPERTS_DIR() / f"{name}.yaml"
+    is_new = not path.exists()
     await asyncio.to_thread(lambda: path.write_text(yaml.dump(profile_data, allow_unicode=True)))
     await reload_profile(name)
+    from app.events import emit
+    await emit(
+        "ExpertCreated" if is_new else "ExpertUpdated",
+        entity_type="expert", entity_id=name,
+        payload={"name": name, "domain": profile_data.get("domain", "")},
+    )
     return _profiles[name]
 
 
@@ -256,6 +263,9 @@ async def write_memory(expert_name: str, entry: MemoryEntry) -> None:
 
     try:
         await asyncio.to_thread(_append_line)
+        from app.events import emit
+        await emit("ExpertMemoryWritten", entity_type="expert", entity_id=expert_name,
+                   payload={"expert": expert_name, "task": entry.task[:100], "outcome": entry.outcome})
     except Exception as e:
         log.warning("write_memory failed for %s: %s", expert_name, e)
 
