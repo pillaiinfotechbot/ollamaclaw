@@ -303,18 +303,29 @@ class ToolNode(BaseNode):
         kwargs = {k: input_data.get(v, v) for k, v in input_mapping.items()} if input_mapping else input_data
 
         try:
-            from app.tools import execute_tool, find_matching_tool
+            from app import bus
 
             if tool_name:
-                result = await execute_tool(tool_name, kwargs)
-                output = {"result": result, "tool_used": tool_name}
+                result_payload = await bus.request("ToolExecutionRequested", {
+                    "tool_name": tool_name,
+                    "kwargs": kwargs,
+                })
+                output = {"result": result_payload["result"], "tool_used": tool_name}
             else:
-                entry = find_matching_tool(task_description)
-                if entry:
-                    result = await execute_tool(entry["name"], kwargs)
-                    output = {"result": result, "tool_used": entry["name"]}
+                # Semantic search first
+                search_reply = await bus.request("ToolSearchRequested", {
+                    "task_description": task_description,
+                })
+                if search_reply["found"]:
+                    found_tool = search_reply["tool"]["name"]
+                    exec_reply = await bus.request("ToolExecutionRequested", {
+                        "tool_name": found_tool,
+                        "kwargs": kwargs,
+                    })
+                    output = {"result": exec_reply["result"], "tool_used": found_tool}
                 else:
                     output = {"result": None, "tool_used": None, "message": "No matching tool found"}
+
         except Exception as e:
             await self._emit("NodeFailed", {"error": str(e), "node_type": self.node_type})
             raise

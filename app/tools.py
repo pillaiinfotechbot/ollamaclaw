@@ -16,7 +16,6 @@ from typing import Any, Optional
 
 import numpy as np
 
-from app import llm
 from app.config import get
 
 log = logging.getLogger("ollamaclaw.tools")
@@ -149,7 +148,13 @@ Requirements:
 
 Return ONLY the Python function code, no markdown fences, no explanation.
 """
-    code = await llm.complete(prompt, category="coding", temperature=0.2)
+    from app import bus as _bus
+    _result = await _bus.request("LLMCompletionRequested", {
+        "prompt": prompt,
+        "category": "coding",
+        "temperature": 0.2,
+    })
+    code = _result["text"]
     code = code.strip()
     if code.startswith("```"):
         lines = code.split("\n")
@@ -174,8 +179,12 @@ Return ONLY the Python function code, no markdown fences, no explanation.
 
     # Generate description via LLM
     desc_prompt = f"In one sentence, describe what this function does:\n\n{code}"
-    description = await llm.complete(desc_prompt, category="fast", temperature=0.0)
-    description = description.strip().rstrip(".")
+    _desc_result = await _bus.request("LLMCompletionRequested", {
+        "prompt": desc_prompt,
+        "category": "fast",
+        "temperature": 0.0,
+    })
+    description = _desc_result["text"].strip().rstrip(".")
 
     slug = func_name.lower().replace(" ", "_")
     return {
@@ -316,3 +325,92 @@ async def solve_with_tools(task_description: str, input_data: dict) -> dict:
             log.warning("Existing tool '%s' failed: %s — will generate new", existing["name"], e)
 
     return {"result": None, "tool_used": None, "generated": False, "needs_generation": True}
+
+
+# ─── Bus handlers ─────────────────────────────────────────────────────────────
+
+def register_handlers() -> None:
+    """Register all Tools bus event handlers. Called once at startup."""
+    from app import bus as _bus
+
+    async def handle_execute(event_type: str, payload: dict) -> None:
+        """Execute a tool by name with kwargs."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            result = await execute_tool(
+                payload["tool_name"],
+                payload.get("kwargs", {}),
+            )
+            _bus.reply(request_id, {"result": result, "tool_name": payload["tool_name"]})
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_search(event_type: str, payload: dict) -> None:
+        """Semantic search for a matching tool."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            entry = find_matching_tool(
+                payload.get("task_description", ""),
+                threshold=payload.get("threshold", 0.5),
+            )
+            _bus.reply(request_id, {"tool": entry, "found": entry is not None})
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_generate(event_type: str, payload: dict) -> None:
+        """Generate a new tool from a task + solution description via LLM."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            entry = await generate_tool(
+                task_description=payload.get("task_description", ""),
+                solution_description=payload.get("solution_description", ""),
+            )
+            _bus.reply(request_id, {"entry": entry, "success": entry is not None})
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_sandbox(event_type: str, payload: dict) -> None:
+        """Sandbox-test a generated tool entry."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            passed, output = await sandbox_test(
+                payload["tool_entry"],
+                test_input=payload.get("test_input"),
+            )
+            _bus.reply(request_id, {"passed": passed, "output": output})
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_get_all(event_type: str, payload: dict) -> None:
+        """Return all tool entries from manifest."""
+        request_id = payload.get("request_id")
+        if not request_id:
+            return
+        try:
+            manifest = load_manifest()
+            _bus.reply(request_id, {"tools": manifest.get("tools", [])})
+        except Exception as e:
+            _bus.reply_error(request_id, str(e))
+
+    async def handle_record_result(event_type: str, payload: dict) -> None:
+        """Record success or failure for a tool (no reply needed)."""
+        try:
+            record_tool_result(payload["tool_name"], payload.get("success", True))
+        except Exception:
+            pass
+
+    _bus.on("ToolExecutionRequested", handle_execute)
+    _bus.on("ToolSearchRequested", handle_search)
+    _bus.on("ToolGenerateRequested", handle_generate)
+    _bus.on("ToolSandboxRequested", handle_sandbox)
+    _bus.on("ToolGetAllRequested", handle_get_all)
+    _bus.on("ToolResultRecordRequested", handle_record_result)
+    _bus.registered("tools")

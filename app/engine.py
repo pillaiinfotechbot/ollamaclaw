@@ -570,11 +570,12 @@ async def _meta_upgrade_tools() -> None:
     are regenerated via LLM, sandbox-tested, and replaced if passing.
     """
     threshold = get("meta_agent.tool_fail_rate_threshold", 0.2)
+    from app import bus
 
     try:
-        from app.tools import load_manifest, generate_tool, sandbox_test, get_tool_entry
-        manifest = load_manifest()
-        tools = manifest.get("tools", [])
+        # Get all tools via bus (no direct import)
+        tools_reply = await bus.request("ToolGetAllRequested", {})
+        tools = tools_reply.get("tools", [])
 
         for tool in tools:
             if tool.get("status") != "active":
@@ -585,7 +586,6 @@ async def _meta_upgrade_tools() -> None:
             total = success + fail
 
             if total < 5:
-                # Not enough invocations to evaluate
                 continue
 
             fail_rate = fail / total
@@ -597,28 +597,31 @@ async def _meta_upgrade_tools() -> None:
                      name, fail_rate * 100, threshold * 100)
 
             try:
-                # Regenerate using original description
                 description = tool.get("description", name)
-                from app import llm as llm_module
-                new_entry = await generate_tool(
-                    task_description=f"Improve and fix this tool: {description}",
-                    solution_description=f"A working implementation of: {description}",
-                )
+
+                # Generate new tool via bus
+                gen_reply = await bus.request("ToolGenerateRequested", {
+                    "task_description": f"Improve and fix this tool: {description}",
+                    "solution_description": f"A working implementation of: {description}",
+                })
+                new_entry = gen_reply.get("entry")
+
                 if not new_entry:
                     log.warning("Meta-agent: tool regeneration failed for '%s'", name)
                     continue
 
-                # Force same name to replace the old tool
                 new_entry["name"] = name
                 new_entry["function_name"] = tool.get("function_name", name)
 
-                # Sandbox test
-                passed, output = await sandbox_test(new_entry)
-                if passed:
+                # Sandbox test via bus
+                sandbox_reply = await bus.request("ToolSandboxRequested", {
+                    "tool_entry": new_entry,
+                })
+                if sandbox_reply["passed"]:
                     log.info("Meta-agent: tool '%s' regenerated and promoted", name)
                 else:
                     log.warning("Meta-agent: regenerated tool '%s' failed sandbox: %s",
-                                name, output[:100])
+                                name, sandbox_reply["output"][:100])
 
             except Exception as e:
                 log.warning("Meta-agent: failed to regenerate tool '%s': %s", name, e)

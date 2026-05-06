@@ -123,6 +123,10 @@ async def lifespan(app: FastAPI):
     experts_register()
     log.info("Experts bus handlers registered")
 
+    from app.tools import register_handlers as tools_register
+    tools_register()
+    log.info("Tools bus handlers registered")
+
     # 8. Preload engine module and start background loops
     watchdog_task = None
     heartbeat_task = None
